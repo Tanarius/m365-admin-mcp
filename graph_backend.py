@@ -198,8 +198,13 @@ class GraphBackend:
         return {"user": user, "groups": groups, "licenses": licenses}
 
     def subscribed_skus(self) -> list[dict]:
-        """Every license the tenant owns."""
-        return self._get_rows("/subscribedSkus", None, "Organization.Read.All")
+        """Every license the tenant owns.
+
+        Reads the whole list, not just one page past the cap, because tools also
+        use it to turn license IDs into names. license_summary still caps its output.
+        """
+        rows, _complete = self._get_all("/subscribedSkus", None, "Organization.Read.All")
+        return rows
 
     def users_without_mfa(self) -> list[dict]:
         """Users with no MFA method registered, from the registration report."""
@@ -229,6 +234,19 @@ class GraphBackend:
         """
         page = self._get(f"{GRAPH}/users/{user_id}/mailFolders/inbox/messageRules", None, "MailboxSettings.Read")
         return None if page is None else page.get("value", [])
+
+    def disabled_users(self) -> tuple[list[dict], bool]:
+        """Every disabled account with the licenses assigned to it, up to MAX_SCAN.
+
+        assignedLicenses lists license IDs (skuId), not names; the tool turns
+        them into names with subscribed_skus(). PowerShell comparison:
+        Get-MgUser -Filter "accountEnabled eq false" -Property assignedLicenses -All.
+        """
+        return self._get_all(
+            "/users",
+            {"$filter": "accountEnabled eq false", "$select": "displayName,userPrincipalName,assignedLicenses"},
+            "User.Read.All",
+        )
 
     def directory_roles(self) -> tuple[list[dict], bool]:
         """Every admin role that has been used in the tenant (id, name, template ID).

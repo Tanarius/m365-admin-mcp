@@ -87,6 +87,25 @@ class MockBackend:
                 return self.inbox_rules_by_upn.get(upn, [])
         return None
 
+    def disabled_users(self) -> tuple[list[dict], bool]:
+        """Every disabled account with its licenses, up to MAX_SCAN.
+
+        Mirrors GET /users?$filter=accountEnabled eq false&$select=...,assignedLicenses.
+        Graph lists licenses by skuId, so the part numbers in the JSON are turned
+        into IDs here. disabledPlans is what Graph sends too; the tool must drop it.
+        """
+        sku_ids = {sku["skuPartNumber"]: sku["skuId"] for sku in self.skus}
+        rows = [
+            {
+                "displayName": user["displayName"],
+                "userPrincipalName": user["userPrincipalName"],
+                "assignedLicenses": [{"skuId": sku_ids[name], "disabledPlans": []} for name in user["licenses"]],
+            }
+            for user in self.users
+            if not user["accountEnabled"]
+        ]
+        return rows[: config.MAX_SCAN], len(rows) <= config.MAX_SCAN
+
     def directory_roles(self) -> tuple[list[dict], bool]:
         """Every role in use. Mirrors GET /directoryRoles. Returns (rows, complete)."""
         rows = [{key: value for key, value in role.items() if key != "members"} for role in self.roles]

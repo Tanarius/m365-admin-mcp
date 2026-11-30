@@ -14,7 +14,7 @@ from mock_backend import MockBackend
 
 FROZEN_NOW = datetime(2026, 11, 16, 12, 0, 0, tzinfo=timezone.utc)
 FORBIDDEN = ["mobilePhone", "streetAddress", "+1 555", "Main St", "conditions", "subjectContains", "billing@",
-             "description", "Can manage all aspects"]
+             "description", "Can manage all aspects", "disabledPlans", "skuId"]
 
 
 @pytest.fixture(autouse=True)
@@ -201,6 +201,31 @@ def test_privileged_note_for_five_or_more_global_admins():
     assert "fewer than five" in result["note"]
 
 
+# ---- find_licensed_disabled_users ----
+
+def test_licensed_disabled_users_found_most_licenses_first():
+    result = server.find_licensed_disabled_users()
+    assert result["results"] == [
+        {"userPrincipalName": "liam.brooks@contoso.com", "displayName": "Liam Brooks",
+         "licenses": ["SPE_E3", "FLOW_FREE"]},
+        {"userPrincipalName": "frank.osei@contoso.com", "displayName": "Frank Osei", "licenses": ["SPB"]},
+    ]
+    assert result["scanComplete"] is True
+
+
+def test_licensed_disabled_users_excludes_unlicensed_and_enabled():
+    upns = [row["userPrincipalName"] for row in server.find_licensed_disabled_users()["results"]]
+    assert "mia.torres@contoso.com" not in upns  # disabled, but no licenses
+    assert "ben.carter@contoso.com" not in upns  # licensed, but enabled
+
+
+def test_licenses_held_counts_every_license_even_past_the_row_cap(monkeypatch):
+    monkeypatch.setattr(config, "MAX_ROWS", 1)
+    result = server.find_licensed_disabled_users()
+    assert result["count"] == 1 and result["truncated"] is True
+    assert result["licensesHeld"] == 3
+
+
 # ---- guardrail: row cap ----
 
 def test_row_cap_truncates_and_says_so(monkeypatch):
@@ -240,6 +265,7 @@ def test_no_tool_leaks_personal_fields():
         server.find_inactive_users(days=1),
         server.list_external_forwarding_rules(),
         server.list_privileged_users(),
+        server.find_licensed_disabled_users(),
     ]
     text = json.dumps(outputs)
     for forbidden in FORBIDDEN:
@@ -286,7 +312,8 @@ def test_every_tool_is_annotated_read_only():
 
     tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
     assert set(tools) == {"get_user", "license_summary", "list_users_without_mfa", "find_inactive_users",
-                          "list_external_forwarding_rules", "list_privileged_users"}
+                          "list_external_forwarding_rules", "list_privileged_users",
+                          "find_licensed_disabled_users"}
     for name, tool in tools.items():
         assert tool.annotations is not None, name
         assert tool.annotations.read_only_hint is True, name

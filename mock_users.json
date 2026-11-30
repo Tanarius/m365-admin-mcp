@@ -150,12 +150,42 @@
       "isMfaRegistered": true,
       "methodsRegistered": ["mobilePhone"],
       "lastSignInDaysAgo": 60
+    },
+    {
+      "id": "00000000-0000-0000-0000-000000000011",
+      "displayName": "Liam Brooks",
+      "userPrincipalName": "liam.brooks@contoso.com",
+      "accountEnabled": false,
+      "jobTitle": "Former Account Manager",
+      "department": "Sales",
+      "mobilePhone": "+1 555 0111",
+      "streetAddress": "11 Main St",
+      "groups": ["Sales", "All Staff"],
+      "licenses": ["SPE_E3", "FLOW_FREE"],
+      "isMfaRegistered": true,
+      "methodsRegistered": ["microsoftAuthenticatorPush"],
+      "lastSignInDaysAgo": 45
+    },
+    {
+      "id": "00000000-0000-0000-0000-000000000012",
+      "displayName": "Mia Torres",
+      "userPrincipalName": "mia.torres@contoso.com",
+      "accountEnabled": false,
+      "jobTitle": "Former Intern",
+      "department": "Marketing",
+      "mobilePhone": "+1 555 0112",
+      "streetAddress": "12 Main St",
+      "groups": ["All Staff"],
+      "licenses": [],
+      "isMfaRegistered": true,
+      "methodsRegistered": ["mobilePhone"],
+      "lastSignInDaysAgo": 45
     }
   ],
   "subscribedSkus": [
-    {"skuPartNumber": "SPE_E3", "prepaidUnits": {"enabled": 10, "suspended": 0, "warning": 0}, "consumedUnits": 6, "capabilityStatus": "Enabled"},
-    {"skuPartNumber": "SPB", "prepaidUnits": {"enabled": 5, "suspended": 0, "warning": 0}, "consumedUnits": 3, "capabilityStatus": "Enabled"},
-    {"skuPartNumber": "FLOW_FREE", "prepaidUnits": {"enabled": 10000, "suspended": 0, "warning": 0}, "consumedUnits": 2, "capabilityStatus": "Enabled"}
+    {"skuId": "05e9a617-0261-4cee-bb44-138d3ef5d965", "skuPartNumber": "SPE_E3", "prepaidUnits": {"enabled": 10, "suspended": 0, "warning": 0}, "consumedUnits": 6, "capabilityStatus": "Enabled"},
+    {"skuId": "cbdc14ab-d96c-4c30-b9f4-6ada7cdc1d46", "skuPartNumber": "SPB", "prepaidUnits": {"enabled": 5, "suspended": 0, "warning": 0}, "consumedUnits": 3, "capabilityStatus": "Enabled"},
+    {"skuId": "f30db892-07e9-47e9-837c-80727f46fd3d", "skuPartNumber": "FLOW_FREE", "prepaidUnits": {"enabled": 10000, "suspended": 0, "warning": 0}, "consumedUnits": 2, "capabilityStatus": "Enabled"}
   ],
   "organization": {
     "verifiedDomains": [

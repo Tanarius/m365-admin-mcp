@@ -289,6 +289,29 @@ def test_privileged_users_without_p1_says_so():
     assert "Entra ID P1" in server.list_privileged_users()["error"]
 
 
+# ---- licensed disabled users ----
+
+def test_licensed_disabled_users_shows_an_unknown_sku_as_its_raw_id():
+    known, unknown = "05e9a617-0261-4cee-bb44-138d3ef5d965", "99999999-9999-9999-9999-999999999999"
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        if request.url.path.endswith("/subscribedSkus"):
+            return page([{"skuId": known, "skuPartNumber": "SPE_E3", "prepaidUnits": {"enabled": 1}, "consumedUnits": 1}])
+        return page([{"displayName": "Old", "userPrincipalName": "old@contoso.com",
+                      "assignedLicenses": [{"skuId": known, "disabledPlans": []},
+                                           {"skuId": unknown, "disabledPlans": []}]}])
+
+    server._backend = make_backend(handler)
+    result = server.find_licensed_disabled_users()
+    assert result["results"][0]["licenses"] == ["SPE_E3", unknown]
+    assert result["licensesHeld"] == 2
+    users_call = next(request for request in seen if request.url.path.endswith("/users"))
+    assert users_call.url.params["$filter"] == "accountEnabled eq false"
+    assert all(request.method == "GET" for request in seen)
+
+
 def test_inactive_users_flattens_sign_in_activity():
     rows = [{"displayName": "Dev Patel", "userPrincipalName": "dev@contoso.com", "id": "x",
              "signInActivity": {"lastSignInDateTime": "2026-01-01T00:00:00Z", "lastSignInRequestId": "secret-ish"}}]

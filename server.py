@@ -178,6 +178,30 @@ def _global_admin_note(count: int) -> str | None:
     return None
 
 
+def _licensed_disabled_findings(backend) -> tuple[list[dict], bool, int]:
+    """Disabled accounts that still hold at least one license.
+
+    Returns (rows, complete, licenses_held). Graph lists licenses by skuId, so
+    each ID is turned into its part number (SPE_E3 and so on) using the
+    tenant's subscribed SKUs. An ID the tenant doesn't list is shown as the raw
+    ID rather than failing. Most licenses first.
+    """
+    names = {sku["skuId"]: sku["skuPartNumber"] for sku in backend.subscribed_skus()}
+    users, complete = backend.disabled_users()
+    rows = [
+        {
+            "userPrincipalName": user["userPrincipalName"],
+            "displayName": user["displayName"],
+            "licenses": [names.get(item["skuId"], item["skuId"]) for item in user.get("assignedLicenses") or []],
+        }
+        for user in users
+    ]
+    rows = [row for row in rows if row["licenses"]]
+    rows.sort(key=lambda row: (-len(row["licenses"]), row["userPrincipalName"]))
+    licenses_held = sum(len(row["licenses"]) for row in rows)
+    return rows, complete, licenses_held
+
+
 # ---- Tools ----
 
 
@@ -306,6 +330,33 @@ def list_privileged_users() -> dict:
     note = _global_admin_note(global_admin_count)
     if note:
         add_note(result, note)
+    return mark_scan(result, complete)
+
+
+@mcp.tool(annotations=READ_ONLY)
+@audited
+def find_licensed_disabled_users() -> dict:
+    """Find disabled accounts that still have Microsoft 365 licenses assigned.
+
+    Use this for questions like "are we paying for licenses on accounts that
+    are turned off?" or as an offboarding cleanup check. A disabled account
+    can't sign in, but its licenses are still assigned and still billed.
+
+    Returns one row per disabled account that holds a license: UPN, display
+    name, and license part numbers (for example SPE_E3 is Microsoft 365 E3; an
+    unrecognized license shows as its raw ID). Also returns licensesHeld, the
+    total number of licenses on disabled accounts across all of them, even when
+    the list itself is cut to 25 rows. scanComplete is false if the tenant has
+    more disabled accounts than one scan reads.
+
+    PowerShell comparison: Get-MgUser -Filter "accountEnabled eq false" with
+    assignedLicenses, then matching skuIds against Get-MgSubscribedSku.
+    Needs the User.Read.All and Organization.Read.All permissions. No premium
+    license needed. Read-only.
+    """
+    rows, complete, licenses_held = _licensed_disabled_findings(get_backend())
+    result = cap_rows(rows)
+    result["licensesHeld"] = licenses_held
     return mark_scan(result, complete)
 
 
