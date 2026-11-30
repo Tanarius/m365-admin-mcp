@@ -29,6 +29,26 @@ CLIENT_SECRET = os.getenv("CLIENT_SECRET", "").strip()
 # Guardrail: no tool ever returns more rows than this.
 MAX_ROWS = 25
 
+# Guardrail: the only Graph application permissions the app registration may
+# hold. All of them only read. If the access token carries any other permission
+# (for example User.ReadWrite.All), the server refuses to start. This catches
+# someone adding a write permission to the app registration later.
+# PowerShell comparison: like checking (Get-MgContext).Scopes before a script runs.
+ALLOWED_ROLES = frozenset(
+    {
+        "User.Read.All",
+        "GroupMember.Read.All",
+        "AuditLog.Read.All",
+        "Organization.Read.All",
+        "MailboxSettings.Read",
+        "RoleManagement.Read.Directory",
+        "DeviceManagementManagedDevices.Read.All",
+        "Policy.Read.All",
+        "DelegatedPermissionGrant.Read.All",
+        "Application.Read.All",
+    }
+)
+
 # Guardrail: every tool call is appended to this file.
 AUDIT_LOG_PATH = PROJECT_DIR / "audit.log"
 

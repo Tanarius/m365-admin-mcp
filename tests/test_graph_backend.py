@@ -18,16 +18,20 @@ TENANT = "11111111-1111-1111-1111-111111111111"
 OTHER_TENANT = "22222222-2222-2222-2222-222222222222"
 
 
-def fake_token(tenant_id: str) -> str:
-    """Build a token-shaped string whose middle part says which tenant issued it."""
-    payload = base64.urlsafe_b64encode(json.dumps({"tid": tenant_id}).encode()).decode().rstrip("=")
+def fake_token(tenant_id: str, roles: list[str] | None = None) -> str:
+    """Build a token-shaped string whose middle part says which tenant issued it,
+    and, if given, which application permissions it carries."""
+    claims = {"tid": tenant_id}
+    if roles is not None:
+        claims["roles"] = roles
+    payload = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
     return f"header.{payload}.signature"
 
 
-def make_backend(handler, token_tenant: str = TENANT) -> GraphBackend:
+def make_backend(handler, token_tenant: str = TENANT, roles: list[str] | None = None) -> GraphBackend:
     """Create a GraphBackend wired to a fake network and a fake token."""
     client = httpx.Client(transport=httpx.MockTransport(handler))
-    return GraphBackend(http_client=client, get_token=lambda: fake_token(token_tenant))
+    return GraphBackend(http_client=client, get_token=lambda: fake_token(token_tenant, roles))
 
 
 @pytest.fixture(autouse=True)
@@ -54,6 +58,24 @@ def test_tenant_id_must_be_a_guid(monkeypatch):
     monkeypatch.setattr(config, "TENANT_ID", "contoso.onmicrosoft.com")
     with pytest.raises(GraphError, match="GUID"):
         make_backend(lambda request: page([]))
+
+
+# ---- read-only permission guard ----
+
+def test_token_with_only_allowed_roles_starts():
+    make_backend(lambda request: page([]), roles=["User.Read.All", "AuditLog.Read.All", "Policy.Read.All"])
+
+
+def test_token_with_a_write_permission_is_refused():
+    with pytest.raises(GraphError, match="User.ReadWrite.All.*does not allow"):
+        make_backend(lambda request: page([]), roles=["User.Read.All", "User.ReadWrite.All"])
+
+
+def test_token_with_no_roles_claim_starts():
+    # A fresh app registration with no admin consent yet. It starts, and each
+    # call later fails with the normal 403 message naming the missing permission.
+    server._backend = make_backend(lambda request: httpx.Response(403, json={}), roles=None)
+    assert "Organization.Read.All" in server.license_summary()["error"]
 
 
 # ---- requests ----

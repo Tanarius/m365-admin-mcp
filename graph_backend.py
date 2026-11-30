@@ -26,16 +26,30 @@ class GraphError(Exception):
     """A Graph problem, already translated into a plain-English message."""
 
 
-def tenant_of(token: str) -> str:
-    """Read which tenant issued an access token.
+def _claims(token: str) -> dict:
+    """Decode the middle part of an access token into a dict of claims.
 
-    A token is three base64 chunks joined by dots; the middle one is JSON, and
-    its "tid" field is the tenant ID. We only read it. Checking the token's
-    signature is Microsoft's job when we present the token to Graph.
+    A token is three base64 chunks joined by dots; the middle one is JSON. We
+    only read it. Checking the token's signature is Microsoft's job when we
+    present the token to Graph.
     """
     middle = token.split(".")[1]
     middle += "=" * (-len(middle) % 4)  # base64 needs its length padded to a multiple of 4
-    return json.loads(base64.urlsafe_b64decode(middle)).get("tid", "")
+    return json.loads(base64.urlsafe_b64decode(middle))
+
+
+def tenant_of(token: str) -> str:
+    """Read which tenant issued an access token (its "tid" claim)."""
+    return _claims(token).get("tid", "")
+
+
+def roles_of(token: str) -> list[str]:
+    """Read the application permissions an access token carries (its "roles" claim).
+
+    An app that has no admin-consented permissions yet gets a token with no
+    "roles" claim at all, so that case is an empty list.
+    """
+    return _claims(token).get("roles", [])
 
 
 class GraphBackend:
@@ -73,13 +87,24 @@ class GraphBackend:
         return result["access_token"]
 
     def _token(self) -> str:
-        """Get a token and enforce the tenant lock on it."""
+        """Get a token, then enforce the tenant lock and the read-only permission list on it.
+
+        This runs before every request, so a write permission added to the app
+        registration while the server is running is caught as soon as msal
+        fetches a new token.
+        """
         token = self._get_token()
         actual = tenant_of(token)
         if actual.lower() != config.TENANT_ID.lower():
             raise GraphError(
                 f"Tenant lock: the token is for tenant {actual}, but .env allows only {config.TENANT_ID}. Refusing to run."
             )
+        for role in roles_of(token):
+            if role not in config.ALLOWED_ROLES:
+                raise GraphError(
+                    f"The app registration has permission {role}, which this read-only server does not allow. "
+                    "Remove it in Entra and restart."
+                )
         return token
 
     def _get(self, url: str, params: dict | None, needs: str) -> dict | None:
