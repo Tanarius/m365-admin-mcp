@@ -156,5 +156,47 @@
     {"skuPartNumber": "SPE_E3", "prepaidUnits": {"enabled": 10, "suspended": 0, "warning": 0}, "consumedUnits": 6, "capabilityStatus": "Enabled"},
     {"skuPartNumber": "SPB", "prepaidUnits": {"enabled": 5, "suspended": 0, "warning": 0}, "consumedUnits": 3, "capabilityStatus": "Enabled"},
     {"skuPartNumber": "FLOW_FREE", "prepaidUnits": {"enabled": 10000, "suspended": 0, "warning": 0}, "consumedUnits": 2, "capabilityStatus": "Enabled"}
-  ]
+  ],
+  "organization": {
+    "verifiedDomains": [
+      {"name": "contoso.com", "isDefault": true, "isInitial": false, "type": "Managed"},
+      {"name": "contoso.onmicrosoft.com", "isDefault": false, "isInitial": true, "type": "Managed"}
+    ]
+  },
+  "_inboxRulesComment": "Inbox rules per mailbox, keyed by UPN, shaped like GET /users/{id}/mailFolders/inbox/messageRules. Users not listed have a mailbox with no rules. conditions and sequence are here on purpose: the forwarding tool must not return them.",
+  "inboxRules": {
+    "ben.carter@contoso.com": [
+      {"id": "r1", "displayName": "Send to personal", "sequence": 1, "isEnabled": true,
+       "conditions": {"fromAddresses": [{"emailAddress": {"address": "billing@contoso.com"}}]},
+       "actions": {"forwardTo": [{"emailAddress": {"name": "Ben", "address": "ben.carter.home@gmail.com"}}], "stopProcessingRules": true}}
+    ],
+    "elena.rossi@contoso.com": [
+      {"id": "r2", "displayName": "Old consultant copy", "sequence": 1, "isEnabled": false,
+       "conditions": {"subjectContains": ["invoice"]},
+       "actions": {"redirectTo": [{"emailAddress": {"name": "Elena", "address": "elena@Fabrikam.com"}}]}}
+    ],
+    "grace.kim@contoso.com": [
+      {"id": "r3", "displayName": "Copy to manager and archive", "sequence": 1, "isEnabled": true,
+       "conditions": {},
+       "actions": {"forwardAsAttachmentTo": [
+         {"emailAddress": {"name": "Ava", "address": "ava.nguyen@contoso.com"}},
+         {"emailAddress": {"name": "Archive", "address": "grace.archive@outlook.com"}}
+       ]}}
+    ],
+    "hassan.ali@contoso.com": [
+      {"id": "r4", "displayName": "Cover while on leave", "sequence": 1, "isEnabled": true,
+       "conditions": {},
+       "actions": {"forwardTo": [{"emailAddress": {"name": "Jamal", "address": "Jamal.Wright@CONTOSO.com"}}]}},
+      {"id": "r5", "displayName": "Move newsletters", "sequence": 2, "isEnabled": true,
+       "conditions": {"subjectContains": ["newsletter"]},
+       "actions": {"moveToFolder": "AAMkAD-newsletters"}}
+    ],
+    "frank.osei@contoso.com": [
+      {"id": "r6", "displayName": "Forward everything", "sequence": 1, "isEnabled": true,
+       "conditions": {},
+       "actions": {"forwardTo": [{"emailAddress": {"name": "Frank", "address": "frank@gmail.com"}}]}}
+    ]
+  },
+  "_usersWithoutMailboxComment": "These users have no Exchange mailbox, so Graph answers 404 for their inbox rules.",
+  "usersWithoutMailbox": ["jamal.wright@contoso.com"]
 }

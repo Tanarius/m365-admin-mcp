@@ -13,7 +13,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
 
 import config
-from guardrails import audited, cap_rows, trim
+from guardrails import audited, cap_rows, mark_scan, trim
 from mock_backend import MockBackend
 
 mcp = MCPServer("m365-admin")
@@ -77,6 +77,48 @@ def _inactive_user_rows(backend, days: int) -> list[dict]:
         }
         for user in backend.inactive_users(cutoff)
     ]
+
+
+FORWARD_ACTIONS = ["forwardTo", "redirectTo", "forwardAsAttachmentTo"]
+
+
+def _domain(address: str) -> str:
+    """The part of an email address after the @, lowercased."""
+    return address.rsplit("@", 1)[-1].lower()
+
+
+def _forwarding_findings(backend) -> tuple[list[dict], bool]:
+    """Inbox rules that send mail to an address outside the tenant's verified domains.
+
+    Returns (rows, complete). One row per rule and forwarding action, listing
+    only the outside recipients. Rules that forward only internally are not
+    findings. Enabled rules sort first.
+    """
+    internal = {domain["name"].lower() for domain in backend.verified_domains()}
+    users, complete = backend.enabled_users()
+    rows = []
+    for user in users:
+        rules = backend.inbox_rules(user["id"])
+        if rules is None:  # no mailbox: nothing to check
+            continue
+        for rule in rules:
+            actions = rule.get("actions") or {}
+            for action in FORWARD_ACTIONS:
+                recipients = [r["emailAddress"]["address"] for r in actions.get(action) or []]
+                external = [address for address in recipients if _domain(address) not in internal]
+                if external:
+                    rows.append(
+                        {
+                            "userPrincipalName": user["userPrincipalName"],
+                            "displayName": user["displayName"],
+                            "ruleName": rule.get("displayName"),
+                            "isEnabled": rule.get("isEnabled", False),
+                            "action": action,
+                            "externalRecipients": external,
+                        }
+                    )
+    rows.sort(key=lambda row: (not row["isEnabled"], row["userPrincipalName"]))
+    return rows, complete
 
 
 # ---- Tools ----
@@ -153,6 +195,33 @@ def find_inactive_users(days: int = 90) -> dict:
     an Entra ID P1 license.
     """
     return cap_rows(_inactive_user_rows(get_backend(), days))
+
+
+@mcp.tool(annotations=READ_ONLY)
+@audited
+def list_external_forwarding_rules() -> dict:
+    """Find inbox rules that auto-forward or redirect mail outside the company.
+
+    Use this for questions like "is anyone forwarding company mail to a personal
+    address?". An unexpected external forwarding rule is the most common sign of
+    a compromised mailbox. Checks every enabled user's inbox rules and compares
+    each recipient's domain with the tenant's verified domains.
+
+    Returns one row per rule and action: UPN, display name, rule name, whether
+    the rule is enabled, the action (forwardTo, redirectTo or
+    forwardAsAttachmentTo), and only the external recipients. Enabled rules come
+    first. Disabled rules are listed too, since someone could turn them back on.
+    Rules that forward only to internal addresses are not listed. At most 25
+    rows. scanComplete is false if the tenant has more users than one scan reads.
+
+    Limits: this sees inbox rules only. Mailbox-level forwarding (set with
+    Set-Mailbox -ForwardingSmtpAddress) is not visible through Microsoft Graph
+    and needs Exchange Online PowerShell. Users without a mailbox are skipped.
+    Needs the MailboxSettings.Read permission and Exchange Online mailboxes.
+    Read-only.
+    """
+    rows, complete = _forwarding_findings(get_backend())
+    return mark_scan(cap_rows(rows), complete)
 
 
 if __name__ == "__main__":

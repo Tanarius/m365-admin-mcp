@@ -209,6 +209,27 @@ class GraphBackend:
             "AuditLog.Read.All",
         )
 
+    def verified_domains(self) -> list[dict]:
+        """The tenant's verified domains (contoso.com and so on). Mail to these is internal."""
+        org = self._get_rows("/organization", {"$select": "verifiedDomains"}, "Organization.Read.All")
+        return org[0].get("verifiedDomains", []) if org else []
+
+    def enabled_users(self) -> tuple[list[dict], bool]:
+        """Every enabled user (id, UPN, name), up to MAX_SCAN. Returns (rows, complete)."""
+        return self._get_all(
+            "/users",
+            {"$filter": "accountEnabled eq true", "$select": "id,userPrincipalName,displayName"},
+            "User.Read.All",
+        )
+
+    def inbox_rules(self, user_id: str) -> list[dict] | None:
+        """One user's inbox rules. None if the user has no mailbox (Graph sends 404).
+
+        PowerShell comparison: Get-InboxRule -Mailbox <user>.
+        """
+        page = self._get(f"{GRAPH}/users/{user_id}/mailFolders/inbox/messageRules", None, "MailboxSettings.Read")
+        return None if page is None else page.get("value", [])
+
     def inactive_users(self, cutoff: datetime) -> list[dict]:
         """Users whose last sign-in was on or before `cutoff`."""
         cutoff_text = cutoff.strftime("%Y-%m-%dT%H:%M:%SZ")

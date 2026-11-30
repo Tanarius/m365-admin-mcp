@@ -13,7 +13,7 @@ import server
 from mock_backend import MockBackend
 
 FROZEN_NOW = datetime(2026, 11, 16, 12, 0, 0, tzinfo=timezone.utc)
-FORBIDDEN = ["mobilePhone", "streetAddress", "+1 555", "Main St"]
+FORBIDDEN = ["mobilePhone", "streetAddress", "+1 555", "Main St", "conditions", "subjectContains", "billing@"]
 
 
 @pytest.fixture(autouse=True)
@@ -96,6 +96,59 @@ def test_find_inactive_users_rejects_bad_days():
     assert "days must be" in server.find_inactive_users(days=0)["error"]
 
 
+# ---- list_external_forwarding_rules ----
+
+def forwarding_by_user():
+    result = server.list_external_forwarding_rules()
+    return result, {row["userPrincipalName"]: row for row in result["results"]}
+
+
+def test_forwarding_finds_external_rules():
+    result, rows = forwarding_by_user()
+    assert rows["ben.carter@contoso.com"] == {
+        "userPrincipalName": "ben.carter@contoso.com",
+        "displayName": "Ben Carter",
+        "ruleName": "Send to personal",
+        "isEnabled": True,
+        "action": "forwardTo",
+        "externalRecipients": ["ben.carter.home@gmail.com"],
+    }
+    assert result["scanComplete"] is True and "note" not in result
+
+
+def test_forwarding_lists_only_the_external_recipients_of_a_mixed_rule():
+    _, rows = forwarding_by_user()
+    assert rows["grace.kim@contoso.com"]["action"] == "forwardAsAttachmentTo"
+    assert rows["grace.kim@contoso.com"]["externalRecipients"] == ["grace.archive@outlook.com"]
+
+
+def test_forwarding_ignores_internal_rules_case_insensitively():
+    _, rows = forwarding_by_user()
+    assert "hassan.ali@contoso.com" not in rows  # forwards to Jamal.Wright@CONTOSO.com
+
+
+def test_forwarding_lists_disabled_rules_last():
+    result, rows = forwarding_by_user()
+    elena = rows["elena.rossi@contoso.com"]
+    assert elena["isEnabled"] is False and elena["action"] == "redirectTo"
+    assert result["results"][-1]["userPrincipalName"] == "elena.rossi@contoso.com"
+    assert [row["isEnabled"] for row in result["results"]] == [True, True, False]
+
+
+def test_forwarding_skips_disabled_accounts_and_users_without_a_mailbox():
+    _, rows = forwarding_by_user()
+    assert "frank.osei@contoso.com" not in rows  # account disabled, so not scanned
+    assert "jamal.wright@contoso.com" not in rows  # no mailbox (inbox_rules returns None)
+
+
+def test_forwarding_says_partial_when_users_exceed_max_scan(monkeypatch):
+    monkeypatch.setattr(config, "MAX_SCAN", 3)
+    result = server.list_external_forwarding_rules()
+    assert result["scanComplete"] is False
+    assert "may be partial" in result["note"]
+    assert [row["userPrincipalName"] for row in result["results"]] == ["ben.carter@contoso.com"]
+
+
 # ---- guardrail: row cap ----
 
 def test_row_cap_truncates_and_says_so(monkeypatch):
@@ -133,6 +186,7 @@ def test_no_tool_leaks_personal_fields():
         server.license_summary(),
         server.list_users_without_mfa(),
         server.find_inactive_users(days=1),
+        server.list_external_forwarding_rules(),
     ]
     text = json.dumps(outputs)
     for forbidden in FORBIDDEN:
@@ -178,7 +232,8 @@ def test_every_tool_is_annotated_read_only():
     import asyncio
 
     tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
-    assert set(tools) == {"get_user", "license_summary", "list_users_without_mfa", "find_inactive_users"}
+    assert set(tools) == {"get_user", "license_summary", "list_users_without_mfa", "find_inactive_users",
+                          "list_external_forwarding_rules"}
     for name, tool in tools.items():
         assert tool.annotations is not None, name
         assert tool.annotations.read_only_hint is True, name

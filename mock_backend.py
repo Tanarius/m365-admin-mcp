@@ -22,6 +22,9 @@ class MockBackend:
             data = json.load(data_file)
         self.users = data["users"]
         self.skus = data["subscribedSkus"]
+        self.organization = data["organization"]
+        self.inbox_rules_by_upn = data["inboxRules"]
+        self.users_without_mailbox = set(data["usersWithoutMailbox"])
 
     def _last_sign_in(self, user: dict) -> str | None:
         """Turn "signed in N days ago" into the ISO date string Graph would send."""
@@ -59,6 +62,29 @@ class MockBackend:
             for user in self.users
             if not user["isMfaRegistered"]
         ]
+
+    def verified_domains(self) -> list[dict]:
+        """The tenant's verified domains. Mirrors GET /organization?$select=verifiedDomains."""
+        return self.organization["verifiedDomains"]
+
+    def enabled_users(self) -> tuple[list[dict], bool]:
+        """Every enabled user, up to MAX_SCAN, like GraphBackend._get_all. Returns (rows, complete)."""
+        rows = [
+            {"id": user["id"], "userPrincipalName": user["userPrincipalName"], "displayName": user["displayName"]}
+            for user in self.users
+            if user["accountEnabled"]
+        ]
+        return rows[: config.MAX_SCAN], len(rows) <= config.MAX_SCAN
+
+    def inbox_rules(self, user_id: str) -> list[dict] | None:
+        """One user's inbox rules. None if the user has no mailbox, like Graph's 404."""
+        for user in self.users:
+            if user["id"] == user_id:
+                upn = user["userPrincipalName"]
+                if upn in self.users_without_mailbox:
+                    return None
+                return self.inbox_rules_by_upn.get(upn, [])
+        return None
 
     def inactive_users(self, cutoff: datetime) -> list[dict]:
         """Users whose last sign-in was on or before `cutoff`.

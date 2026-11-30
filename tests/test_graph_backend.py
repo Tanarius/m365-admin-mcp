@@ -220,6 +220,34 @@ def test_get_all_exactly_at_the_limit_is_complete(monkeypatch):
     assert len(rows) == 3 and complete is True
 
 
+# ---- external forwarding ----
+
+def test_forwarding_through_graph_uses_gets_and_skips_mailbox_404s():
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        path = request.url.path
+        if path.endswith("/organization"):
+            return page([{"verifiedDomains": [{"name": "contoso.com"}]}])
+        if path.endswith("/users"):
+            return page([{"id": "u1", "userPrincipalName": "a@contoso.com", "displayName": "A"},
+                         {"id": "u2", "userPrincipalName": "b@contoso.com", "displayName": "B"}])
+        if "/users/u1/" in path:
+            return page([{"displayName": "Out", "isEnabled": True,
+                          "actions": {"redirectTo": [{"emailAddress": {"address": "x@gmail.com"}}]}}])
+        return httpx.Response(404, json={"error": {"code": "MailboxNotEnabledForRESTAPI"}})
+
+    server._backend = make_backend(handler)
+    result = server.list_external_forwarding_rules()
+    assert [row["userPrincipalName"] for row in result["results"]] == ["a@contoso.com"]
+    assert result["scanComplete"] is True
+    assert all(request.method == "GET" for request in seen)
+    users_call = next(request for request in seen if request.url.path.endswith("/users"))
+    assert users_call.url.params["$filter"] == "accountEnabled eq true"
+    assert any(request.url.path.endswith("/users/u1/mailFolders/inbox/messageRules") for request in seen)
+
+
 def test_inactive_users_flattens_sign_in_activity():
     rows = [{"displayName": "Dev Patel", "userPrincipalName": "dev@contoso.com", "id": "x",
              "signInActivity": {"lastSignInDateTime": "2026-01-01T00:00:00Z", "lastSignInRequestId": "secret-ish"}}]
