@@ -10,6 +10,7 @@ in this file: it can only read.
 import base64
 import json
 import re
+import time
 from datetime import datetime
 from urllib.parse import quote
 
@@ -52,15 +53,27 @@ def roles_of(token: str) -> list[str]:
     return _claims(token).get("roles", [])
 
 
+def retry_after_seconds(response: httpx.Response) -> int:
+    """How long Graph asked us to wait after a 429, from its Retry-After header.
+
+    Graph sends a number of seconds. If the header is missing or isn't a plain
+    number, wait 5 seconds. Never wait more than 30, so a tool call can't hang.
+    """
+    value = response.headers.get("Retry-After", "")
+    seconds = int(value) if value.strip().isdigit() else 5
+    return min(seconds, 30)
+
+
 class GraphBackend:
     """Reads users, licenses and sign-in reports from Microsoft Graph."""
 
-    def __init__(self, http_client: httpx.Client | None = None, get_token=None):
+    def __init__(self, http_client: httpx.Client | None = None, get_token=None, sleep=time.sleep):
         """Sign in as the app registration and prove we are in the right tenant.
 
-        The two arguments exist so tests can plug in a fake network and a fake
-        token. In normal use both are left empty.
+        The arguments exist so tests can plug in a fake network, a fake token,
+        and a sleep that doesn't really wait. In normal use all are left alone.
         """
+        self._sleep = sleep
         if not GUID.match(config.TENANT_ID):
             raise GraphError("TENANT_ID in .env must be the tenant's ID (a GUID), not a domain name.")
         if get_token is None:
@@ -112,8 +125,12 @@ class GraphBackend:
 
         `needs` is the permission this call relies on, so a 403 can name it.
         Returns None for a 404 (the thing asked for does not exist).
+        On a 429 (throttled) it waits as long as Graph asks, then tries once more.
         """
         response = self._http.get(url, params=params, headers={"Authorization": f"Bearer {self._token()}"})
+        if response.status_code == 429:
+            self._sleep(retry_after_seconds(response))
+            response = self._http.get(url, params=params, headers={"Authorization": f"Bearer {self._token()}"})
         if response.status_code == 200:
             return response.json()
         if response.status_code == 404:
@@ -131,7 +148,7 @@ class GraphBackend:
         if response.status_code == 401:
             raise GraphError("Microsoft Graph rejected the token (401). Check CLIENT_ID and CLIENT_SECRET in .env.")
         if response.status_code == 429:
-            raise GraphError("Microsoft Graph is throttling requests (429). Wait a minute and try again.")
+            raise GraphError("Microsoft Graph is still throttling requests (429) after one retry. Wait a minute and try again.")
         raise GraphError(f"Microsoft Graph returned an error ({response.status_code}): {response.text[:200]}")
 
     def _get_rows(self, path: str, params: dict | None, needs: str) -> list[dict]:

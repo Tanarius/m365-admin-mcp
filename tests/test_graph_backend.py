@@ -28,10 +28,11 @@ def fake_token(tenant_id: str, roles: list[str] | None = None) -> str:
     return f"header.{payload}.signature"
 
 
-def make_backend(handler, token_tenant: str = TENANT, roles: list[str] | None = None) -> GraphBackend:
-    """Create a GraphBackend wired to a fake network and a fake token."""
+def make_backend(handler, token_tenant: str = TENANT, roles: list[str] | None = None, sleep=None) -> GraphBackend:
+    """Create a GraphBackend wired to a fake network, a fake token, and a sleep that never waits."""
     client = httpx.Client(transport=httpx.MockTransport(handler))
-    return GraphBackend(http_client=client, get_token=lambda: fake_token(token_tenant, roles))
+    return GraphBackend(http_client=client, get_token=lambda: fake_token(token_tenant, roles),
+                        sleep=sleep or (lambda seconds: None))
 
 
 @pytest.fixture(autouse=True)
@@ -134,6 +135,33 @@ def test_premium_license_error_explains_p1():
     server._backend = make_backend(lambda request: httpx.Response(403, json=body))
     assert "Entra ID P1" in server.list_users_without_mfa()["error"]
     assert "Entra ID P1" in server.find_inactive_users()["error"]
+
+
+# ---- throttling (429) ----
+
+def test_429_then_200_waits_and_returns_the_200():
+    waits = []
+    responses = iter([httpx.Response(429, headers={"Retry-After": "7"}),
+                      page([{"skuPartNumber": "SPE_E3", "prepaidUnits": {"enabled": 10}, "consumedUnits": 6}])])
+    server._backend = make_backend(lambda request: next(responses), sleep=waits.append)
+    result = server.license_summary()
+    assert waits == [7]
+    assert result["results"][0]["available"] == 4
+
+
+def test_two_429s_raise_the_throttling_message():
+    waits = []
+    server._backend = make_backend(lambda request: httpx.Response(429), sleep=waits.append)
+    assert "429" in server.license_summary()["error"]
+    assert waits == [5]  # no Retry-After header, so the default; and only one retry
+
+
+def test_retry_after_is_capped_at_30_seconds():
+    waits = []
+    responses = iter([httpx.Response(429, headers={"Retry-After": "600"}), page([])])
+    server._backend = make_backend(lambda request: next(responses), sleep=waits.append)
+    server.license_summary()
+    assert waits == [30]
 
 
 # ---- paging and the row cap ----
