@@ -51,6 +51,37 @@ def get_backend():
     return _backend
 
 
+# ---- Check helpers ----
+# Each check's logic lives in a plain function that takes the backend and
+# returns rows. The tool below it adds the row cap, and @audited writes one
+# audit line. The health report (v2) calls these same helpers directly, so one
+# report writes one audit line, not one per check.
+
+
+def _users_without_mfa_rows(backend) -> list[dict]:
+    """Users with no MFA method registered, trimmed to MFA_FIELDS."""
+    return [trim(row, MFA_FIELDS) for row in backend.users_without_mfa()]
+
+
+def _inactive_user_rows(backend, days: int) -> list[dict]:
+    """Users whose last sign-in was at least `days` days ago."""
+    if not 1 <= days <= 3650:
+        raise ValueError("days must be between 1 and 3650.")
+    now = getattr(backend, "now", None) or datetime.now(timezone.utc)
+    cutoff = now - timedelta(days=days)
+    return [
+        {
+            "displayName": user["displayName"],
+            "userPrincipalName": user["userPrincipalName"],
+            "lastSignInDateTime": user["signInActivity"]["lastSignInDateTime"],
+        }
+        for user in backend.inactive_users(cutoff)
+    ]
+
+
+# ---- Tools ----
+
+
 @mcp.tool(annotations=READ_ONLY)
 @audited
 def get_user(upn: str) -> dict:
@@ -107,8 +138,7 @@ def list_users_without_mfa() -> dict:
     result says if there are more. Read-only. On a real tenant this needs an
     Entra ID P1 license.
     """
-    rows = [trim(row, MFA_FIELDS) for row in get_backend().users_without_mfa()]
-    return cap_rows(rows)
+    return cap_rows(_users_without_mfa_rows(get_backend()))
 
 
 @mcp.tool(annotations=READ_ONLY)
@@ -122,20 +152,7 @@ def find_inactive_users(days: int = 90) -> dict:
     the result says if there are more. Read-only. On a real tenant this needs
     an Entra ID P1 license.
     """
-    if not 1 <= days <= 3650:
-        raise ValueError("days must be between 1 and 3650.")
-    backend = get_backend()
-    now = getattr(backend, "now", None) or datetime.now(timezone.utc)
-    cutoff = now - timedelta(days=days)
-    rows = [
-        {
-            "displayName": user["displayName"],
-            "userPrincipalName": user["userPrincipalName"],
-            "lastSignInDateTime": user["signInActivity"]["lastSignInDateTime"],
-        }
-        for user in backend.inactive_users(cutoff)
-    ]
-    return cap_rows(rows)
+    return cap_rows(_inactive_user_rows(get_backend(), days))
 
 
 if __name__ == "__main__":
