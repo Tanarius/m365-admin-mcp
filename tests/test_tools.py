@@ -111,6 +111,20 @@ def test_row_cap_default_is_25():
     assert config.MAX_ROWS == 25
 
 
+def test_mark_scan_complete_adds_no_note():
+    from guardrails import cap_rows, mark_scan
+    result = mark_scan(cap_rows([{"a": 1}]), complete=True)
+    assert result["scanComplete"] is True and "note" not in result
+
+
+def test_mark_scan_partial_keeps_the_truncation_note(monkeypatch):
+    from guardrails import cap_rows, mark_scan
+    monkeypatch.setattr(config, "MAX_ROWS", 1)
+    result = mark_scan(cap_rows([{"a": 1}, {"a": 2}]), complete=False)
+    assert result["scanComplete"] is False
+    assert "truncated" in result["note"] and "may be partial" in result["note"]
+
+
 # ---- guardrail: field trimming ----
 
 def test_no_tool_leaks_personal_fields():

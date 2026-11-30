@@ -167,6 +167,24 @@ class GraphBackend:
             url, page_params = page.get("@odata.nextLink"), None  # the next link already includes the query
         return rows[:enough]
 
+    def _get_all(self, path: str, params: dict | None, needs: str) -> tuple[list[dict], bool]:
+        """Read a whole collection, following paging, up to config.MAX_SCAN objects.
+
+        Use this when a tool has to look at everything and filter it in Python,
+        not just list the first few. Returns (rows, complete). `complete` is
+        False if we stopped at the limit, so the tool can say the answer may be
+        partial. PowerShell comparison: Get-MgUser -All, but with a ceiling.
+        """
+        rows: list[dict] = []
+        url, page_params = f"{GRAPH}{path}", params
+        while url and len(rows) < config.MAX_SCAN:
+            page = self._get(url, page_params, needs) or {}
+            rows.extend(page.get("value", []))
+            url, page_params = page.get("@odata.nextLink"), None
+        # Complete only if Graph had no more pages and we didn't read past the limit.
+        complete = url is None and len(rows) <= config.MAX_SCAN
+        return rows[: config.MAX_SCAN], complete
+
     def get_user(self, upn: str) -> dict | None:
         """Fetch one user, then their groups and licenses. Three GETs."""
         fields = "id,displayName,userPrincipalName,accountEnabled,jobTitle,department"

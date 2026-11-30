@@ -185,6 +185,41 @@ def test_paging_follows_next_link_and_stops_at_the_cap(monkeypatch):
     assert set(result["results"][0]) == {"userPrincipalName", "userDisplayName", "methodsRegistered"}
 
 
+# ---- full scans (_get_all) ----
+
+def paged_handler(pages):
+    """Serve `pages` (lists of rows) one after another, each linking to the next."""
+    def handler(request):
+        number = 0 if "next-page" not in str(request.url) else int(str(request.url).rsplit("-", 1)[1])
+        next_link = f"https://graph.microsoft.com/v1.0/next-page-{number + 1}" if number + 1 < len(pages) else None
+        return page(pages[number], next_link=next_link)
+    return handler
+
+
+def test_get_all_reads_every_page_when_under_the_limit():
+    backend = make_backend(paged_handler([[{"n": 1}, {"n": 2}], [{"n": 3}], [{"n": 4}]]))
+    rows, complete = backend._get_all("/users", None, "User.Read.All")
+    assert [row["n"] for row in rows] == [1, 2, 3, 4]
+    assert complete is True
+
+
+def test_get_all_stops_at_max_scan_and_says_incomplete(monkeypatch):
+    monkeypatch.setattr(config, "MAX_SCAN", 3)
+    calls = []
+    handler = paged_handler([[{"n": 1}, {"n": 2}], [{"n": 3}, {"n": 4}], [{"n": 5}]])
+    backend = make_backend(lambda request: calls.append(request) or handler(request))
+    rows, complete = backend._get_all("/users", None, "User.Read.All")
+    assert len(rows) == 3 and complete is False
+    assert len(calls) == 2  # page 3 is never fetched
+
+
+def test_get_all_exactly_at_the_limit_is_complete(monkeypatch):
+    monkeypatch.setattr(config, "MAX_SCAN", 3)
+    backend = make_backend(paged_handler([[{"n": 1}, {"n": 2}], [{"n": 3}]]))
+    rows, complete = backend._get_all("/users", None, "User.Read.All")
+    assert len(rows) == 3 and complete is True
+
+
 def test_inactive_users_flattens_sign_in_activity():
     rows = [{"displayName": "Dev Patel", "userPrincipalName": "dev@contoso.com", "id": "x",
              "signInActivity": {"lastSignInDateTime": "2026-01-01T00:00:00Z", "lastSignInRequestId": "secret-ish"}}]

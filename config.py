@@ -29,6 +29,11 @@ CLIENT_SECRET = os.getenv("CLIENT_SECRET", "").strip()
 # Guardrail: no tool ever returns more rows than this.
 MAX_ROWS = 25
 
+# Some tools must read a whole collection and filter it here (for example,
+# every user's inbox rules). This is the most objects any tool reads from one
+# collection. If a tenant has more, the tool says its answer may be partial.
+MAX_SCAN = 500
+
 # Guardrail: the only Graph application permissions the app registration may
 # hold. All of them only read. If the access token carries any other permission
 # (for example User.ReadWrite.All), the server refuses to start. This catches

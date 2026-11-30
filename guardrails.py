@@ -42,6 +42,24 @@ def cap_rows(rows: list[dict]) -> dict:
     return result
 
 
+def mark_scan(result: dict, complete: bool) -> dict:
+    """Record whether a tool read the whole collection it needed to check.
+
+    Tools that scan (for example, every user's inbox rules) stop at
+    config.MAX_SCAN objects. When they stop early, add a note so Claude tells
+    the person the answer may be partial. A truncation note from cap_rows() is
+    kept, not replaced.
+    """
+    result["scanComplete"] = complete
+    if not complete:
+        partial = (
+            f"This tenant has more than {config.MAX_SCAN} objects to check, and only the first "
+            f"{config.MAX_SCAN} were read. The answer may be partial."
+        )
+        result["note"] = f"{result['note']} {partial}" if "note" in result else partial
+    return result
+
+
 def write_audit_entry(tool: str, inputs: dict, row_count: int, status: str, error: str | None = None) -> None:
     """Append one line to audit.log describing one tool call.
 
