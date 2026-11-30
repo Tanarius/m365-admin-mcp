@@ -248,6 +248,47 @@ def test_forwarding_through_graph_uses_gets_and_skips_mailbox_404s():
     assert any(request.url.path.endswith("/users/u1/mailFolders/inbox/messageRules") for request in seen)
 
 
+# ---- privileged users ----
+
+def test_privileged_users_through_graph_reads_members_per_role():
+    seen = []
+    global_admin = "62e90394-69f5-4237-9190-012177145e10"
+
+    def handler(request):
+        seen.append(request)
+        path = request.url.path
+        if path.endswith("/directoryRoles"):
+            return page([{"id": "r1", "displayName": "Global Administrator", "roleTemplateId": global_admin}])
+        if path.endswith("/directoryRoles/r1/members"):
+            return page([{"@odata.type": "#microsoft.graph.user", "id": "u1",
+                          "userPrincipalName": "a@contoso.com", "displayName": "A"}])
+        if path.endswith("/userRegistrationDetails"):
+            return page([{"id": "u1", "isMfaRegistered": False}])
+        return httpx.Response(500)
+
+    server._backend = make_backend(handler)
+    result = server.list_privileged_users()
+    assert result["results"][0]["isMfaRegistered"] is False
+    assert result["globalAdminCount"] == 1
+    assert all(request.method == "GET" for request in seen)
+    report_call = next(request for request in seen if request.url.path.endswith("/userRegistrationDetails"))
+    assert report_call.url.params["$filter"] == "isAdmin eq true"
+    assert not any("$expand" in request.url.params for request in seen)
+
+
+def test_privileged_users_without_p1_says_so():
+    body = {"error": {"code": "Authentication_RequestFromNonPremiumTenantOrB2CTenant",
+                      "message": "Neither tenant is B2C or tenant doesn't have premium license"}}
+
+    def handler(request):
+        if request.url.path.endswith("/userRegistrationDetails"):
+            return httpx.Response(403, json=body)
+        return page([])
+
+    server._backend = make_backend(handler)
+    assert "Entra ID P1" in server.list_privileged_users()["error"]
+
+
 def test_inactive_users_flattens_sign_in_activity():
     rows = [{"displayName": "Dev Patel", "userPrincipalName": "dev@contoso.com", "id": "x",
              "signInActivity": {"lastSignInDateTime": "2026-01-01T00:00:00Z", "lastSignInRequestId": "secret-ish"}}]

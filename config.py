@@ -34,6 +34,10 @@ MAX_ROWS = 25
 # collection. If a tenant has more, the tool says its answer may be partial.
 MAX_SCAN = 500
 
+# The Global Administrator role's template ID. It is the same in every tenant,
+# unlike the role's display name, so we match on this.
+GLOBAL_ADMIN_TEMPLATE_ID = "62e90394-69f5-4237-9190-012177145e10"
+
 # Guardrail: the only Graph application permissions the app registration may
 # hold. All of them only read. If the access token carries any other permission
 # (for example User.ReadWrite.All), the server refuses to start. This catches

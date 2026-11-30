@@ -13,7 +13,8 @@ import server
 from mock_backend import MockBackend
 
 FROZEN_NOW = datetime(2026, 11, 16, 12, 0, 0, tzinfo=timezone.utc)
-FORBIDDEN = ["mobilePhone", "streetAddress", "+1 555", "Main St", "conditions", "subjectContains", "billing@"]
+FORBIDDEN = ["mobilePhone", "streetAddress", "+1 555", "Main St", "conditions", "subjectContains", "billing@",
+             "description", "Can manage all aspects"]
 
 
 @pytest.fixture(autouse=True)
@@ -149,6 +150,57 @@ def test_forwarding_says_partial_when_users_exceed_max_scan(monkeypatch):
     assert [row["userPrincipalName"] for row in result["results"]] == ["ben.carter@contoso.com"]
 
 
+# ---- list_privileged_users ----
+
+def test_privileged_admin_without_mfa_sorts_first():
+    result = server.list_privileged_users()
+    names = [row["displayName"] for row in result["results"]]
+    assert names == ["Carla Diaz", "Ava Nguyen", "Ben Carter", "Contoso Mail Backup"]
+    assert result["results"][0]["isMfaRegistered"] is False
+    assert result["scanComplete"] is True
+
+
+def test_privileged_roles_merge_for_a_user_with_two_roles():
+    ava = server.list_privileged_users()["results"][1]
+    assert ava == {
+        "userPrincipalName": "ava.nguyen@contoso.com",
+        "displayName": "Ava Nguyen",
+        "principalType": "user",
+        "roles": ["Global Administrator", "User Administrator"],
+        "isMfaRegistered": True,
+    }
+
+
+def test_privileged_service_principal_has_no_mfa_status():
+    backup = server.list_privileged_users()["results"][3]
+    assert backup["principalType"] == "servicePrincipal"
+    assert backup["isMfaRegistered"] is None and backup["userPrincipalName"] is None
+
+
+def test_privileged_global_admin_count_without_a_note():
+    result = server.list_privileged_users()
+    assert result["globalAdminCount"] == 2
+    assert "note" not in result
+
+
+def test_privileged_note_for_only_one_global_admin():
+    global_admins = server._backend.roles[0]["members"]
+    global_admins[:] = global_admins[:1]
+    result = server.list_privileged_users()
+    assert result["globalAdminCount"] == 1
+    assert "emergency-access" in result["note"]
+
+
+def test_privileged_note_for_five_or_more_global_admins():
+    global_admins = server._backend.roles[0]["members"]
+    for number in range(3):
+        global_admins.append({"@odata.type": "#microsoft.graph.user", "id": f"extra-{number}",
+                              "userPrincipalName": f"extra{number}@contoso.com", "displayName": f"Extra {number}"})
+    result = server.list_privileged_users()
+    assert result["globalAdminCount"] == 5
+    assert "fewer than five" in result["note"]
+
+
 # ---- guardrail: row cap ----
 
 def test_row_cap_truncates_and_says_so(monkeypatch):
@@ -187,6 +239,7 @@ def test_no_tool_leaks_personal_fields():
         server.list_users_without_mfa(),
         server.find_inactive_users(days=1),
         server.list_external_forwarding_rules(),
+        server.list_privileged_users(),
     ]
     text = json.dumps(outputs)
     for forbidden in FORBIDDEN:
@@ -233,7 +286,7 @@ def test_every_tool_is_annotated_read_only():
 
     tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
     assert set(tools) == {"get_user", "license_summary", "list_users_without_mfa", "find_inactive_users",
-                          "list_external_forwarding_rules"}
+                          "list_external_forwarding_rules", "list_privileged_users"}
     for name, tool in tools.items():
         assert tool.annotations is not None, name
         assert tool.annotations.read_only_hint is True, name

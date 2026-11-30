@@ -25,6 +25,7 @@ class MockBackend:
         self.organization = data["organization"]
         self.inbox_rules_by_upn = data["inboxRules"]
         self.users_without_mailbox = set(data["usersWithoutMailbox"])
+        self.roles = data["directoryRoles"]
 
     def _last_sign_in(self, user: dict) -> str | None:
         """Turn "signed in N days ago" into the ISO date string Graph would send."""
@@ -85,6 +86,40 @@ class MockBackend:
                     return None
                 return self.inbox_rules_by_upn.get(upn, [])
         return None
+
+    def directory_roles(self) -> tuple[list[dict], bool]:
+        """Every role in use. Mirrors GET /directoryRoles. Returns (rows, complete)."""
+        rows = [{key: value for key, value in role.items() if key != "members"} for role in self.roles]
+        return rows, True
+
+    def role_members(self, role_id: str) -> tuple[list[dict], bool]:
+        """Everyone holding one role. Mirrors GET /directoryRoles/{id}/members."""
+        for role in self.roles:
+            if role["id"] == role_id:
+                return role["members"], True
+        return [], True
+
+    def admin_registration_details(self) -> tuple[list[dict], bool]:
+        """MFA registration for users holding any role. Mirrors userRegistrationDetails?$filter=isAdmin eq true."""
+        admin_ids = {
+            member["id"]
+            for role in self.roles
+            for member in role["members"]
+            if member["@odata.type"] == "#microsoft.graph.user"
+        }
+        rows = [
+            {
+                "id": user["id"],
+                "userPrincipalName": user["userPrincipalName"],
+                "userDisplayName": user["displayName"],
+                "isAdmin": True,
+                "isMfaRegistered": user["isMfaRegistered"],
+                "methodsRegistered": user["methodsRegistered"],
+            }
+            for user in self.users
+            if user["id"] in admin_ids
+        ]
+        return rows, True
 
     def inactive_users(self, cutoff: datetime) -> list[dict]:
         """Users whose last sign-in was on or before `cutoff`.

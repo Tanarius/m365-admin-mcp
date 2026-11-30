@@ -230,6 +230,36 @@ class GraphBackend:
         page = self._get(f"{GRAPH}/users/{user_id}/mailFolders/inbox/messageRules", None, "MailboxSettings.Read")
         return None if page is None else page.get("value", [])
 
+    def directory_roles(self) -> tuple[list[dict], bool]:
+        """Every admin role that has been used in the tenant (id, name, template ID).
+
+        PowerShell comparison: Get-MgDirectoryRole. Roles nobody has ever held
+        don't appear until first assigned, which is fine: they have no members.
+        """
+        return self._get_all("/directoryRoles", {"$select": "id,displayName,roleTemplateId"},
+                             "RoleManagement.Read.Directory")
+
+    def role_members(self, role_id: str) -> tuple[list[dict], bool]:
+        """Everyone holding one role: users, service principals or groups.
+
+        A separate call per role instead of $expand=members, because $expand
+        returns at most 20 members and would quietly drop admins from a big role.
+        PowerShell comparison: Get-MgDirectoryRoleMember.
+        """
+        return self._get_all(
+            f"/directoryRoles/{role_id}/members",
+            {"$select": "id,userPrincipalName,displayName"},
+            "RoleManagement.Read.Directory",
+        )
+
+    def admin_registration_details(self) -> tuple[list[dict], bool]:
+        """MFA registration for every user Microsoft counts as an admin."""
+        return self._get_all(
+            "/reports/authenticationMethods/userRegistrationDetails",
+            {"$filter": "isAdmin eq true"},
+            "AuditLog.Read.All",
+        )
+
     def inactive_users(self, cutoff: datetime) -> list[dict]:
         """Users whose last sign-in was on or before `cutoff`."""
         cutoff_text = cutoff.strftime("%Y-%m-%dT%H:%M:%SZ")

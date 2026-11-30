@@ -198,5 +198,25 @@
     ]
   },
   "_usersWithoutMailboxComment": "These users have no Exchange mailbox, so Graph answers 404 for their inbox rules.",
-  "usersWithoutMailbox": ["jamal.wright@contoso.com"]
+  "usersWithoutMailbox": ["jamal.wright@contoso.com"],
+  "_directoryRolesComment": "Admin roles in use, shaped like GET /directoryRoles, with each role's members (GET /directoryRoles/{id}/members). description is here on purpose: the privileged-users tool must not return it.",
+  "directoryRoles": [
+    {"id": "role-ga", "displayName": "Global Administrator", "roleTemplateId": "62e90394-69f5-4237-9190-012177145e10",
+     "description": "Can manage all aspects of Microsoft Entra ID and Microsoft services that use Microsoft Entra identities.",
+     "members": [
+       {"@odata.type": "#microsoft.graph.user", "id": "00000000-0000-0000-0000-000000000001", "userPrincipalName": "ava.nguyen@contoso.com", "displayName": "Ava Nguyen"},
+       {"@odata.type": "#microsoft.graph.user", "id": "00000000-0000-0000-0000-000000000003", "userPrincipalName": "carla.diaz@contoso.com", "displayName": "Carla Diaz"}
+     ]},
+    {"id": "role-user-admin", "displayName": "User Administrator", "roleTemplateId": "fe930be7-5e62-47db-91af-98c3a49a38b1",
+     "description": "Can manage all aspects of users and groups, including resetting passwords for limited admins.",
+     "members": [
+       {"@odata.type": "#microsoft.graph.user", "id": "00000000-0000-0000-0000-000000000001", "userPrincipalName": "ava.nguyen@contoso.com", "displayName": "Ava Nguyen"}
+     ]},
+    {"id": "role-exchange-admin", "displayName": "Exchange Administrator", "roleTemplateId": "29232cdf-9323-42fd-ade2-1d097af3e4de",
+     "description": "Can manage all aspects of the Exchange product.",
+     "members": [
+       {"@odata.type": "#microsoft.graph.user", "id": "00000000-0000-0000-0000-000000000002", "userPrincipalName": "ben.carter@contoso.com", "displayName": "Ben Carter"},
+       {"@odata.type": "#microsoft.graph.servicePrincipal", "id": "sp-backup-0001", "displayName": "Contoso Mail Backup"}
+     ]}
+  ]
 }

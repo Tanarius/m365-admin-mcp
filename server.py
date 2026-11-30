@@ -13,7 +13,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
 
 import config
-from guardrails import audited, cap_rows, mark_scan, trim
+from guardrails import add_note, audited, cap_rows, mark_scan, trim
 from mock_backend import MockBackend
 
 mcp = MCPServer("m365-admin")
@@ -121,6 +121,63 @@ def _forwarding_findings(backend) -> tuple[list[dict], bool]:
     return rows, complete
 
 
+PRINCIPAL_TYPES = {
+    "#microsoft.graph.user": "user",
+    "#microsoft.graph.servicePrincipal": "servicePrincipal",
+    "#microsoft.graph.group": "group",
+}
+
+
+def _privileged_findings(backend) -> tuple[list[dict], bool, int]:
+    """Everyone holding an admin role, with their roles merged and their MFA status.
+
+    Returns (rows, complete, global_admin_count). MFA status is only known for
+    users; service principals and groups get isMfaRegistered None. Users without
+    MFA sort first, then whoever holds the most roles.
+    """
+    roles, complete = backend.directory_roles()
+    registration, registration_complete = backend.admin_registration_details()
+    complete = complete and registration_complete
+    mfa_by_id = {row["id"]: row["isMfaRegistered"] for row in registration}
+
+    by_member: dict[str, dict] = {}
+    global_admin_count = 0
+    for role in roles:
+        members, members_complete = backend.role_members(role["id"])
+        complete = complete and members_complete
+        if role.get("roleTemplateId") == config.GLOBAL_ADMIN_TEMPLATE_ID:
+            global_admin_count += len(members)
+        for member in members:
+            principal_type = PRINCIPAL_TYPES.get(member.get("@odata.type"), "other")
+            row = by_member.setdefault(
+                member["id"],
+                {
+                    "userPrincipalName": member.get("userPrincipalName"),
+                    "displayName": member.get("displayName"),
+                    "principalType": principal_type,
+                    "roles": [],
+                    # None when unknown: not a user, or missing from the report.
+                    "isMfaRegistered": mfa_by_id.get(member["id"]) if principal_type == "user" else None,
+                },
+            )
+            row["roles"].append(role["displayName"])
+
+    rows = sorted(
+        by_member.values(),
+        key=lambda row: (row["isMfaRegistered"] is not False, -len(row["roles"]), row["displayName"] or ""),
+    )
+    return rows, complete, global_admin_count
+
+
+def _global_admin_note(count: int) -> str | None:
+    """Microsoft's guidance on how many Global Administrators a tenant should have."""
+    if count >= 5:
+        return f"There are {count} Global Administrators. Microsoft recommends fewer than five."
+    if count == 1:
+        return "There is only one Global Administrator. Add a second, emergency-access account."
+    return None
+
+
 # ---- Tools ----
 
 
@@ -222,6 +279,34 @@ def list_external_forwarding_rules() -> dict:
     """
     rows, complete = _forwarding_findings(get_backend())
     return mark_scan(cap_rows(rows), complete)
+
+
+@mcp.tool(annotations=READ_ONLY)
+@audited
+def list_privileged_users() -> dict:
+    """List everyone who holds an admin role in Entra ID, and whether each admin has MFA.
+
+    Use this for questions like "who are our admins?" or "do all our admins
+    have MFA?". Returns one row per account: UPN, display name, principalType
+    (user, servicePrincipal or group), the names of every role it holds, and
+    isMfaRegistered (true, false, or null when it isn't a user or Microsoft's
+    report doesn't list it). Admins without MFA come first, then whoever holds
+    the most roles. Also returns globalAdminCount, with a note if there are five
+    or more Global Administrators, or only one.
+
+    Limits: shows active role assignments only. Roles someone is merely eligible
+    for through Privileged Identity Management (PIM) are not shown. When a group
+    holds a role, the group is listed, not its members. At most 25 rows.
+    Needs the RoleManagement.Read.Directory and AuditLog.Read.All permissions;
+    the MFA status needs an Entra ID P1 license. Read-only.
+    """
+    rows, complete, global_admin_count = _privileged_findings(get_backend())
+    result = cap_rows(rows)
+    result["globalAdminCount"] = global_admin_count
+    note = _global_admin_note(global_admin_count)
+    if note:
+        add_note(result, note)
+    return mark_scan(result, complete)
 
 
 if __name__ == "__main__":

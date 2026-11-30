@@ -42,6 +42,12 @@ def cap_rows(rows: list[dict]) -> dict:
     return result
 
 
+def add_note(result: dict, text: str) -> dict:
+    """Add a sentence to a result's note for Claude, keeping any note already there."""
+    result["note"] = f"{result['note']} {text}" if "note" in result else text
+    return result
+
+
 def mark_scan(result: dict, complete: bool) -> dict:
     """Record whether a tool read the whole collection it needed to check.
 
@@ -52,11 +58,11 @@ def mark_scan(result: dict, complete: bool) -> dict:
     """
     result["scanComplete"] = complete
     if not complete:
-        partial = (
+        add_note(
+            result,
             f"This tenant has more than {config.MAX_SCAN} objects to check, and only the first "
-            f"{config.MAX_SCAN} were read. The answer may be partial."
+            f"{config.MAX_SCAN} were read. The answer may be partial.",
         )
-        result["note"] = f"{result['note']} {partial}" if "note" in result else partial
     return result
 
 
