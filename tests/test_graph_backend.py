@@ -257,10 +257,27 @@ def test_device_risks_through_graph_selects_fields_and_ignores_fractional_second
     assert all(request.method == "GET" for request in seen)
 
 
-def test_device_risks_without_intune_says_so():
-    body = {"error": {"code": "BadRequest", "message": "Request not applicable to target tenant."}}
-    server._backend = make_backend(lambda request: httpx.Response(400, json=body))
-    assert "needs Microsoft Intune" in server.find_device_risks()["error"]
+INTUNE_NOT_READY = {"error": {"code": "BadRequest", "message": "Request not applicable to target tenant."}}
+
+
+def test_device_risks_before_intune_is_set_up_says_so():
+    # The exact response the live test tenant sent while Intune was still being set up.
+    server._backend = make_backend(lambda request: httpx.Response(400, json=INTUNE_NOT_READY))
+    error = server.find_device_risks()["error"]
+    assert error.startswith("Intune isn't set up in this tenant yet.")
+    assert "licensed" not in error  # it must not claim the license is missing
+
+
+def test_health_report_device_check_unavailable_before_intune_is_set_up():
+    def handler(request):
+        if request.url.path.endswith("/deviceManagement/managedDevices"):
+            return httpx.Response(400, json=INTUNE_NOT_READY)
+        return page([])
+
+    server._backend = make_backend(handler)
+    rows = {row["check"]: row for row in server.tenant_health_report()["results"]}
+    assert rows["Device risks (30 days)"]["status"] == "unavailable"
+    assert rows["Device risks (30 days)"]["finding"].startswith("Intune isn't set up in this tenant yet.")
 
 
 # ---- health report ----

@@ -142,12 +142,16 @@ class GraphBackend:
                 "This tool needs an Entra ID P1 (or higher) license in the tenant. "
                 "Microsoft only provides sign-in and MFA registration data to premium tenants."
             )
-        # Unconfirmed: the wording Graph is believed to use for Intune calls in a
-        # tenant without an Intune license. Not yet seen on a real tenant.
-        if "not applicable to target tenant" in response.text:
+        # Seen live on the test tenant: Intune calls return 400 BadRequest
+        # "Request not applicable to target tenant." while Intune is still being
+        # set up, even with Intune licenses. A tenant with no Intune license at
+        # all may send the same thing, and nothing in the response tells the two
+        # apart, so the message covers both instead of claiming a missing license.
+        if response.status_code == 400 and "not applicable to target tenant" in response.text:
             raise GraphError(
-                "This tool needs Microsoft Intune in the tenant. Microsoft only has device data "
-                "for tenants licensed for Intune (included in Microsoft 365 Business Premium and E3/E5)."
+                "Intune isn't set up in this tenant yet. If the tenant has Intune licenses (included in "
+                "Microsoft 365 Business Premium, E3 and E5), open the Intune admin center once and allow a "
+                "few hours for Microsoft to finish setting it up."
             )
         if response.status_code == 403:
             raise GraphError(
