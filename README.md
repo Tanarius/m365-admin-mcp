@@ -103,7 +103,7 @@ flowchart LR
 | Scan limit | Tools that check a whole collection read at most 500 objects from it, and say when the answer may be partial. |
 | Field trimming | Tools return a fixed set of fields. No phone numbers, addresses, rule conditions or IDs. |
 | Honest gaps | Microsoft's MFA report can lag behind the directory. When it is missing users, the MFA tools say the answer is incomplete instead of reporting zero. |
-| Audit log | Each tool call adds a line to `audit.log`: time, tool, inputs, row count, success or error. It logs counts, not user data. The health report is one line. |
+| Audit log | Each tool call adds a line to `audit.log`: time, mode (mock or graph), tool, inputs, row count, success or error. A result built on incomplete data, such as an MFA report that hasn't filled in, is marked `reportIncomplete`. It logs counts, not user data. The health report is one line. |
 | Secrets out of code | The client secret is kept in `.env`, which is in `.gitignore`. |
 
 ## Permissions

@@ -37,6 +37,7 @@ def make_backend(handler, token_tenant: str = TENANT, roles: list[str] | None = 
 
 @pytest.fixture(autouse=True)
 def graph_settings(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "MODE", "graph")  # match the injected backend, whatever .env says
     monkeypatch.setattr(config, "TENANT_ID", TENANT)
     monkeypatch.setattr(config, "AUDIT_LOG_PATH", tmp_path / "audit.log")
 
@@ -306,6 +307,8 @@ def test_empty_mfa_report_in_a_new_tenant_says_incomplete():
     assert result["count"] == 0
     assert result["reportIncomplete"] is True
     assert "missing 2 of 2" in result["note"]
+    entry = json.loads(config.AUDIT_LOG_PATH.read_text(encoding="utf-8").splitlines()[-1])
+    assert entry["mode"] == "graph" and entry["reportIncomplete"] is True and entry["row_count"] == 0
 
 
 # ---- paging and the row cap ----

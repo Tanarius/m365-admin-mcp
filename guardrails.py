@@ -66,20 +66,35 @@ def mark_scan(result: dict, complete: bool) -> dict:
     return result
 
 
-def write_audit_entry(tool: str, inputs: dict, row_count: int, status: str, error: str | None = None) -> None:
+def write_audit_entry(
+    tool: str,
+    inputs: dict,
+    row_count: int,
+    status: str,
+    error: str | None = None,
+    report_incomplete: bool = False,
+) -> None:
     """Append one line to audit.log describing one tool call.
 
     Each line is a small JSON object, so the log is easy to read by eye and
     easy to load later (PowerShell: Get-Content audit.log | ConvertFrom-Json).
     We log the row COUNT, never the rows, so the log holds no user data.
+
+    "mode" says whether the call ran against the fake tenant or the real one,
+    so mock results can't be mistaken for real ones later. reportIncomplete
+    marks a result built on incomplete data (for example, Microsoft's MFA
+    report not yet filled in), so a row count of 0 doesn't read as "all clear".
     """
     entry = {
         "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "mode": config.MODE,
         "tool": tool,
         "inputs": inputs,
         "row_count": row_count,
         "status": status,
     }
+    if report_incomplete:
+        entry["reportIncomplete"] = True
     if error:
         entry["error"] = error
     with open(config.AUDIT_LOG_PATH, "a", encoding="utf-8") as log_file:
@@ -110,7 +125,8 @@ def audited(tool_function):
         except Exception as problem:
             write_audit_entry(name, inputs, 0, "error", str(problem))
             return {"error": str(problem)}
-        write_audit_entry(name, inputs, count_rows(result), "success")
+        write_audit_entry(name, inputs, count_rows(result), "success",
+                          report_incomplete=result.get("reportIncomplete") is True)
         return result
 
     return wrapper

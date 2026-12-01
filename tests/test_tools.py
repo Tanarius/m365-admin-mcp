@@ -23,6 +23,7 @@ FORBIDDEN = ["mobilePhone", "streetAddress", "+1 555", "Main St", "conditions", 
 @pytest.fixture(autouse=True)
 def mock_tenant(tmp_path, monkeypatch):
     """Give every test a fresh mock backend, a frozen clock, and its own audit log."""
+    monkeypatch.setattr(config, "MODE", "mock")  # match the injected backend, whatever .env says
     monkeypatch.setattr(config, "AUDIT_LOG_PATH", tmp_path / "audit.log")
     monkeypatch.setattr(server, "_backend", MockBackend(now=FROZEN_NOW))
     return tmp_path / "audit.log"
@@ -563,6 +564,34 @@ def test_audit_log_records_errors(mock_tenant):
 def test_audit_log_never_contains_user_data(mock_tenant):
     server.list_users_without_mfa()
     assert "carla.diaz" not in mock_tenant.read_text(encoding="utf-8")
+
+
+def test_audit_log_records_the_mode_on_every_line(mock_tenant):
+    server.license_summary()
+    server.get_user(upn="not-a-upn")  # an error line too
+    assert [entry["mode"] for entry in read_audit(mock_tenant)] == ["mock", "mock"]
+
+
+def test_audit_log_marks_an_incomplete_mfa_result(mock_tenant, monkeypatch):
+    monkeypatch.setattr(server._backend, "users_without_mfa", lambda: [])
+    monkeypatch.setattr(server._backend, "registration_details", lambda: ([], True))
+    server.list_users_without_mfa()
+    entry = read_audit(mock_tenant)[0]
+    assert entry["row_count"] == 0 and entry["status"] == "success"
+    assert entry["reportIncomplete"] is True
+
+
+def test_audit_log_marks_unknown_admin_mfa(mock_tenant, monkeypatch):
+    monkeypatch.setattr(server._backend, "admin_registration_details", lambda: ([], True))
+    result = server.list_privileged_users()
+    assert result["reportIncomplete"] is True
+    assert read_audit(mock_tenant)[0]["reportIncomplete"] is True
+
+
+def test_audit_log_leaves_complete_results_unmarked(mock_tenant):
+    assert server.list_users_without_mfa()["reportIncomplete"] is False
+    assert server.list_privileged_users()["reportIncomplete"] is False
+    assert all("reportIncomplete" not in entry for entry in read_audit(mock_tenant))
 
 
 # ---- tool annotations ----

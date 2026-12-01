@@ -638,7 +638,9 @@ def list_privileged_users() -> dict:
     isMfaRegistered (true, false, or null when it isn't a user or Microsoft's
     report doesn't list it). Admins without MFA come first, then whoever holds
     the most roles. Also returns globalAdminCount, with a note if there are five
-    or more Global Administrators, or only one.
+    or more Global Administrators, or only one. reportIncomplete is true when
+    Microsoft's MFA report doesn't list some admin users yet, so their MFA
+    status is unknown.
 
     Limits: shows active role assignments only. Roles someone is merely eligible
     for through Privileged Identity Management (PIM) are not shown. When a group
@@ -653,6 +655,7 @@ def list_privileged_users() -> dict:
     if note:
         add_note(result, note)
     unknown = sum(1 for row in rows if row["principalType"] == "user" and row["isMfaRegistered"] is None)
+    result["reportIncomplete"] = bool(unknown)
     if unknown:
         add_note(
             result,
