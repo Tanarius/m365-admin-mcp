@@ -26,6 +26,7 @@ class MockBackend:
         self.inbox_rules_by_upn = data["inboxRules"]
         self.users_without_mailbox = set(data["usersWithoutMailbox"])
         self.roles = data["directoryRoles"]
+        self.conditional_access = data["conditionalAccess"]
 
     def _last_sign_in(self, user: dict) -> str | None:
         """Turn "signed in N days ago" into the ISO date string Graph would send."""
@@ -139,6 +140,14 @@ class MockBackend:
             if user["id"] in admin_ids
         ]
         return rows, True
+
+    def conditional_access_policies(self) -> tuple[list[dict], bool]:
+        """Every Conditional Access policy. Mirrors GET /identity/conditionalAccess/policies."""
+        return self.conditional_access["policies"], True
+
+    def security_defaults(self) -> dict:
+        """Mirrors GET /policies/identitySecurityDefaultsEnforcementPolicy."""
+        return self.conditional_access["securityDefaults"]
 
     def registration_details(self) -> tuple[list[dict], bool]:
         """The whole MFA registration report. Mirrors userRegistrationDetails with no filter."""

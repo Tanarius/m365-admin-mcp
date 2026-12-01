@@ -248,5 +248,32 @@
        {"@odata.type": "#microsoft.graph.user", "id": "00000000-0000-0000-0000-000000000002", "userPrincipalName": "ben.carter@contoso.com", "displayName": "Ben Carter"},
        {"@odata.type": "#microsoft.graph.servicePrincipal", "id": "sp-backup-0001", "displayName": "Contoso Mail Backup"}
      ]}
-  ]
+  ],
+  "_conditionalAccessComment": "Shaped like GET /identity/conditionalAccess/policies and /policies/identitySecurityDefaultsEnforcementPolicy. Mirrors the live test tenant: MFA policy On, legacy-auth block Report-only, one old disabled policy, security defaults off. createdDateTime and sessionControls are here on purpose: the tool must not return them.",
+  "conditionalAccess": {
+    "securityDefaults": {"id": "00000000-0000-0000-0000-000000000000", "displayName": "Security Defaults", "isEnabled": false},
+    "policies": [
+      {"id": "ca-1", "displayName": "Require MFA for all users", "state": "enabled", "createdDateTime": "2026-11-30T18:00:00Z",
+       "conditions": {
+         "users": {"includeUsers": ["All"], "excludeUsers": ["00000000-0000-0000-0000-000000000001"], "includeGroups": [], "excludeGroups": [], "includeRoles": [], "excludeRoles": []},
+         "applications": {"includeApplications": ["All"], "excludeApplications": []},
+         "clientAppTypes": ["all"]},
+       "grantControls": {"operator": "OR", "builtInControls": ["mfa"], "authenticationStrength": null},
+       "sessionControls": null},
+      {"id": "ca-2", "displayName": "Block legacy authentication", "state": "enabledForReportingButNotEnforced", "createdDateTime": "2026-11-30T18:10:00Z",
+       "conditions": {
+         "users": {"includeUsers": ["All"], "excludeUsers": ["00000000-0000-0000-0000-000000000001"], "includeGroups": [], "excludeGroups": [], "includeRoles": [], "excludeRoles": []},
+         "applications": {"includeApplications": ["All"], "excludeApplications": []},
+         "clientAppTypes": ["exchangeActiveSync", "other"]},
+       "grantControls": {"operator": "OR", "builtInControls": ["block"], "authenticationStrength": null},
+       "sessionControls": null},
+      {"id": "ca-3", "displayName": "Old pilot: require compliant device", "state": "disabled", "createdDateTime": "2025-03-01T09:00:00Z",
+       "conditions": {
+         "users": {"includeUsers": [], "excludeUsers": [], "includeGroups": ["group-pilot"], "excludeGroups": ["group-execs"], "includeRoles": [], "excludeRoles": []},
+         "applications": {"includeApplications": ["Office365"], "excludeApplications": []},
+         "clientAppTypes": ["all"]},
+       "grantControls": {"operator": "OR", "builtInControls": ["compliantDevice"], "authenticationStrength": null},
+       "sessionControls": {"signInFrequency": {"value": 8, "type": "hours", "isEnabled": true}}}
+    ]
+  }
 }

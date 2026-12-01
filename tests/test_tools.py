@@ -14,7 +14,8 @@ from mock_backend import MockBackend
 
 FROZEN_NOW = datetime(2026, 11, 16, 12, 0, 0, tzinfo=timezone.utc)
 FORBIDDEN = ["mobilePhone", "streetAddress", "+1 555", "Main St", "conditions", "subjectContains", "billing@",
-             "description", "Can manage all aspects", "disabledPlans", "skuId"]
+             "description", "Can manage all aspects", "disabledPlans", "skuId",
+             "createdDateTime", "sessionControls", "signInFrequency", "group-pilot"]
 
 
 @pytest.fixture(autouse=True)
@@ -256,6 +257,73 @@ def test_licenses_held_counts_every_license_even_past_the_row_cap(monkeypatch):
     assert result["licensesHeld"] == 3
 
 
+# ---- conditional_access_summary ----
+
+def ca_policy(name):
+    return next(policy for policy in server._backend.conditional_access["policies"] if policy["displayName"] == name)
+
+
+def test_ca_flags_match_the_test_tenant():
+    result = server.conditional_access_summary()
+    assert result["securityDefaultsEnabled"] is False
+    assert result["mfaRequiredForAllUsers"] is True
+    assert result["legacyAuthBlocked"] is False
+    assert result["reportOnlyCount"] == 1
+    assert "report-only, so legacy sign-in is not blocked" in result["note"]
+    assert "Nothing in this tenant requires MFA" not in result["note"]
+    assert result["scanComplete"] is True
+
+
+def test_ca_rows_are_trimmed_and_enforced_first():
+    rows = server.conditional_access_summary()["results"]
+    assert [row["state"] for row in rows] == ["enabled", "enabledForReportingButNotEnforced", "disabled"]
+    assert rows[0] == {"displayName": "Require MFA for all users", "state": "enabled", "grantControls": ["mfa"],
+                       "targetsAllUsers": True, "excludedCount": 1}
+    assert rows[2]["targetsAllUsers"] is False and rows[2]["excludedCount"] == 1
+
+
+def test_ca_report_only_never_counts_as_enforcing():
+    ca_policy("Require MFA for all users")["state"] = "enabledForReportingButNotEnforced"
+    result = server.conditional_access_summary()
+    assert result["mfaRequiredForAllUsers"] is False
+    assert "Nothing in this tenant requires MFA for all users." in result["note"]
+
+
+def test_ca_enforced_legacy_block_counts():
+    ca_policy("Block legacy authentication")["state"] = "enabled"
+    result = server.conditional_access_summary()
+    assert result["legacyAuthBlocked"] is True
+    assert "note" not in result
+
+
+def test_ca_legacy_block_for_one_group_is_not_tenant_wide():
+    policy = ca_policy("Block legacy authentication")
+    policy["state"] = "enabled"
+    policy["conditions"]["users"]["includeUsers"] = []
+    policy["conditions"]["users"]["includeGroups"] = ["group-pilot"]
+    assert server.conditional_access_summary()["legacyAuthBlocked"] is False
+
+
+def test_ca_mfa_policy_for_legacy_clients_only_is_not_everyone():
+    ca_policy("Require MFA for all users")["conditions"]["clientAppTypes"] = ["exchangeActiveSync"]
+    assert server.conditional_access_summary()["mfaRequiredForAllUsers"] is False
+
+
+def test_ca_authentication_strength_counts_as_mfa():
+    policy = ca_policy("Require MFA for all users")
+    policy["grantControls"] = {"operator": "OR", "builtInControls": [], "authenticationStrength": {"id": "00000000-0000-0000-0000-000000000002"}}
+    assert server.conditional_access_summary()["mfaRequiredForAllUsers"] is True
+
+
+def test_ca_security_defaults_alone_cover_mfa_and_legacy_auth():
+    server._backend.conditional_access["securityDefaults"]["isEnabled"] = True
+    server._backend.conditional_access["policies"] = []
+    result = server.conditional_access_summary()
+    assert result["securityDefaultsEnabled"] is True
+    assert result["legacyAuthBlocked"] is True
+    assert result["count"] == 0 and "note" not in result
+
+
 # ---- guardrail: row cap ----
 
 def test_row_cap_truncates_and_says_so(monkeypatch):
@@ -296,6 +364,7 @@ def test_no_tool_leaks_personal_fields():
         server.list_external_forwarding_rules(),
         server.list_privileged_users(),
         server.find_licensed_disabled_users(),
+        server.conditional_access_summary(),
     ]
     text = json.dumps(outputs)
     for forbidden in FORBIDDEN:
@@ -343,7 +412,7 @@ def test_every_tool_is_annotated_read_only():
     tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
     assert set(tools) == {"get_user", "license_summary", "list_users_without_mfa", "find_inactive_users",
                           "list_external_forwarding_rules", "list_privileged_users",
-                          "find_licensed_disabled_users"}
+                          "find_licensed_disabled_users", "conditional_access_summary"}
     for name, tool in tools.items():
         assert tool.annotations is not None, name
         assert tool.annotations.read_only_hint is True, name

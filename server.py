@@ -219,6 +219,81 @@ def _licensed_disabled_findings(backend) -> tuple[list[dict], bool, int]:
     return rows, complete, licenses_held
 
 
+CA_STATE_ORDER = {"enabled": 0, "enabledForReportingButNotEnforced": 1, "disabled": 2}
+LEGACY_CLIENT_TYPES = {"exchangeActiveSync", "other"}
+
+
+def _covers_everyone(policy: dict) -> bool:
+    """True if a policy targets all users and all cloud apps (Entra's "All resources")."""
+    conditions = policy.get("conditions") or {}
+    users = conditions.get("users") or {}
+    apps = conditions.get("applications") or {}
+    return "All" in (users.get("includeUsers") or []) and "All" in (apps.get("includeApplications") or [])
+
+
+def _grant_controls(policy: dict) -> list[str]:
+    """The built-in grant controls a policy requires, for example ["mfa"] or ["block"]."""
+    return list((policy.get("grantControls") or {}).get("builtInControls") or [])
+
+
+def _requires_mfa_for_everyone(policy: dict) -> bool:
+    """An enforced policy that makes every user do MFA for every app, from any client."""
+    grant = policy.get("grantControls") or {}
+    client_types = (policy.get("conditions") or {}).get("clientAppTypes") or ["all"]
+    return (
+        policy.get("state") == "enabled"
+        and _covers_everyone(policy)
+        and "all" in client_types
+        and ("mfa" in _grant_controls(policy) or bool(grant.get("authenticationStrength")))
+    )
+
+
+def _blocks_legacy_auth(policy: dict) -> bool:
+    """A policy that blocks legacy sign-in (old mail protocols) for every user."""
+    client_types = set((policy.get("conditions") or {}).get("clientAppTypes") or [])
+    return _covers_everyone(policy) and bool(client_types & LEGACY_CLIENT_TYPES) and "block" in _grant_controls(policy)
+
+
+def _conditional_access_findings(backend) -> dict:
+    """Summarize Conditional Access: one row per policy plus tenant-wide flags.
+
+    Report-only policies (enabledForReportingButNotEnforced) are logged by
+    Entra but never applied, so they never count as enforcing anything.
+    Returns a dict with rows, complete, and the flags.
+    """
+    policies, complete = backend.conditional_access_policies()
+    security_defaults = bool(backend.security_defaults().get("isEnabled"))
+
+    rows = []
+    for policy in policies:
+        users = (policy.get("conditions") or {}).get("users") or {}
+        rows.append(
+            {
+                "displayName": policy.get("displayName"),
+                "state": policy.get("state"),
+                "grantControls": _grant_controls(policy),
+                "targetsAllUsers": "All" in (users.get("includeUsers") or []),
+                "excludedCount": sum(
+                    len(users.get(key) or []) for key in ("excludeUsers", "excludeGroups", "excludeRoles")
+                ),
+            }
+        )
+    rows.sort(key=lambda row: (CA_STATE_ORDER.get(row["state"], 3), row["displayName"] or ""))
+
+    enforced = [policy for policy in policies if policy.get("state") == "enabled"]
+    report_only = [policy for policy in policies if policy.get("state") == "enabledForReportingButNotEnforced"]
+    return {
+        "rows": rows,
+        "complete": complete,
+        "securityDefaultsEnabled": security_defaults,
+        "mfaRequiredForAllUsers": any(_requires_mfa_for_everyone(policy) for policy in enforced),
+        # Security defaults block legacy authentication on their own.
+        "legacyAuthBlocked": security_defaults or any(_blocks_legacy_auth(policy) for policy in enforced),
+        "legacyAuthBlockReportOnly": any(_blocks_legacy_auth(policy) for policy in report_only),
+        "reportOnlyCount": len(report_only),
+    }
+
+
 # ---- Tools ----
 
 
@@ -405,6 +480,45 @@ def startup_message() -> str:
     if config.MODE == "graph":
         return f"m365-admin-mcp: mode=graph, signed in to tenant {config.TENANT_ID}, tenant lock and permission check passed"
     return "m365-admin-mcp: mode=mock, using the fake tenant in mock_users.json"
+
+
+@mcp.tool(annotations=READ_ONLY)
+@audited
+def conditional_access_summary() -> dict:
+    """Check whether Conditional Access actually enforces MFA and blocks legacy sign-in.
+
+    Use this for questions like "is MFA enforced for everyone?", "are we
+    blocking legacy authentication?" or "what Conditional Access policies do
+    we have?". Returns one row per policy: name, state (enabled, disabled, or
+    enabledForReportingButNotEnforced, which means report-only), required grant
+    controls (for example mfa or block), whether it targets all users, and how
+    many users, groups and roles it excludes. Enforced policies come first.
+
+    Also returns tenant-wide flags:
+    - securityDefaultsEnabled: Microsoft's baseline settings, which require MFA on their own.
+    - mfaRequiredForAllUsers: an enforced policy requires MFA (or an
+      authentication strength) for all users, all apps and all clients.
+    - legacyAuthBlocked: security defaults are on, or an enforced policy blocks
+      Exchange ActiveSync and other legacy clients for all users and apps.
+    - reportOnlyCount: policies that only log what they would do.
+    Report-only policies never count as enforcing. A note explains when nothing
+    requires MFA for everyone, or when the legacy-auth block is report-only.
+
+    PowerShell comparison: Get-MgIdentityConditionalAccessPolicy.
+    Needs the Policy.Read.All permission and an Entra ID P1 license. Read-only.
+    """
+    summary = _conditional_access_findings(get_backend())
+    result = cap_rows(summary["rows"])
+    for flag in ("securityDefaultsEnabled", "mfaRequiredForAllUsers", "legacyAuthBlocked", "reportOnlyCount"):
+        result[flag] = summary[flag]
+    if not (summary["securityDefaultsEnabled"] or summary["mfaRequiredForAllUsers"]):
+        add_note(result, "Nothing in this tenant requires MFA for all users.")
+    if summary["legacyAuthBlockReportOnly"] and not summary["legacyAuthBlocked"]:
+        add_note(
+            result,
+            "A policy that would block legacy authentication is report-only, so legacy sign-in is not blocked.",
+        )
+    return mark_scan(result, summary["complete"])
 
 
 if __name__ == "__main__":

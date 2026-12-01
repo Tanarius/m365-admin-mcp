@@ -283,6 +283,18 @@ class GraphBackend:
             "AuditLog.Read.All",
         )
 
+    def conditional_access_policies(self) -> tuple[list[dict], bool]:
+        """Every Conditional Access policy, in any state. Returns (rows, complete).
+
+        PowerShell comparison: Get-MgIdentityConditionalAccessPolicy -All.
+        Needs Entra ID P1; without it Graph refuses and _get says so.
+        """
+        return self._get_all("/identity/conditionalAccess/policies", None, "Policy.Read.All")
+
+    def security_defaults(self) -> dict:
+        """Whether security defaults (Microsoft's baseline MFA settings) are on."""
+        return self._get(f"{GRAPH}/policies/identitySecurityDefaultsEnforcementPolicy", None, "Policy.Read.All") or {}
+
     def registration_details(self) -> tuple[list[dict], bool]:
         """The whole MFA registration report, every user in it, up to MAX_SCAN.
 

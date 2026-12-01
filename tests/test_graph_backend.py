@@ -177,6 +177,34 @@ def test_retry_after_is_capped_at_30_seconds():
     assert waits == [30]
 
 
+# ---- Conditional Access ----
+
+def test_conditional_access_through_graph():
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        if request.url.path.endswith("/identitySecurityDefaultsEnforcementPolicy"):
+            return httpx.Response(200, json={"isEnabled": False})
+        return page([{"displayName": "MFA", "state": "enabled",
+                      "conditions": {"users": {"includeUsers": ["All"], "excludeUsers": ["x"]},
+                                     "applications": {"includeApplications": ["All"]}, "clientAppTypes": ["all"]},
+                      "grantControls": {"builtInControls": ["mfa"]}}])
+
+    server._backend = make_backend(handler)
+    result = server.conditional_access_summary()
+    assert result["mfaRequiredForAllUsers"] is True and result["securityDefaultsEnabled"] is False
+    paths = [request.url.path for request in seen]
+    assert any(path.endswith("/identity/conditionalAccess/policies") for path in paths)
+    assert any(path.endswith("/policies/identitySecurityDefaultsEnforcementPolicy") for path in paths)
+    assert all(request.method == "GET" for request in seen)
+
+
+def test_conditional_access_403_names_policy_read_all():
+    server._backend = make_backend(lambda request: httpx.Response(403, json={"error": {"code": "AccessDenied"}}))
+    assert "Policy.Read.All" in server.conditional_access_summary()["error"]
+
+
 # ---- MFA report lag (seen live in a new test tenant) ----
 
 def test_empty_mfa_report_in_a_new_tenant_says_incomplete():
