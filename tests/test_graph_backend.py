@@ -239,16 +239,40 @@ def test_risky_consents_through_graph_look_up_each_app_once():
     assert all(request.method == "GET" for request in seen)
 
 
+# ---- device risks ----
+
+def test_device_risks_through_graph_selects_fields_and_ignores_fractional_seconds():
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        return page([{"deviceName": "OLD", "complianceState": "compliant", "lastSyncDateTime": "2020-01-01T00:00:00.1234567Z"},
+                     {"deviceName": "NEW", "complianceState": "compliant", "lastSyncDateTime": "2999-01-01T00:00:00Z"}])
+
+    server._backend = make_backend(handler)
+    result = server.find_device_risks(days=30)
+    assert [row["deviceName"] for row in result["results"]] == ["OLD"]
+    assert seen[0].url.path.endswith("/deviceManagement/managedDevices")
+    assert "serialNumber" not in seen[0].url.params["$select"]
+    assert all(request.method == "GET" for request in seen)
+
+
+def test_device_risks_without_intune_says_so():
+    body = {"error": {"code": "BadRequest", "message": "Request not applicable to target tenant."}}
+    server._backend = make_backend(lambda request: httpx.Response(400, json=body))
+    assert "needs Microsoft Intune" in server.find_device_risks()["error"]
+
+
 # ---- health report ----
 
 def test_health_report_survives_every_check_failing():
     # A fresh app registration with no consent: every call is refused.
     server._backend = make_backend(lambda request: httpx.Response(403, json={"error": {"code": "Authorization_RequestDenied"}}))
     result = server.tenant_health_report()
-    assert result["count"] == 7
+    assert result["count"] == 8
     assert {row["status"] for row in result["results"]} == {"unavailable"}
     assert all("403" in row["finding"] for row in result["results"])
-    assert result["summary"] == "0 warnings, 7 unavailable, 0 ok."
+    assert result["summary"] == "0 warnings, 8 unavailable, 0 ok."
 
 
 # ---- MFA report lag (seen live in a new test tenant) ----

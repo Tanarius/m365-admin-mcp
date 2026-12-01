@@ -347,6 +347,36 @@ def _risky_consent_findings(backend) -> tuple[list[dict], bool]:
     return rows, complete
 
 
+DEVICE_FIELDS = ["deviceName", "userPrincipalName", "operatingSystem", "osVersion", "complianceState", "lastSyncDateTime"]
+
+
+def _device_findings(backend, days: int) -> tuple[list[dict], bool]:
+    """Intune devices that haven't synced in `days` days, or are noncompliant.
+
+    Returns (rows, complete). A device can have both reasons. Dates are
+    compared as text on their first 19 characters (YYYY-MM-DDTHH:MM:SS), which
+    sorts the same as the dates and ignores Graph's fractional seconds. Intune
+    reports a never-synced device as year 0001, so it counts as stale.
+    Oldest sync first.
+    """
+    if not 1 <= days <= 365:
+        raise ValueError("days must be between 1 and 365.")
+    now = getattr(backend, "now", None) or datetime.now(timezone.utc)
+    cutoff = (now - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%S")
+    devices, complete = backend.managed_devices()
+    rows = []
+    for device in devices:
+        reasons = []
+        if (device.get("lastSyncDateTime") or "")[:19] <= cutoff:
+            reasons.append("stale")
+        if device.get("complianceState") == "noncompliant":
+            reasons.append("noncompliant")
+        if reasons:
+            rows.append({**trim(device, DEVICE_FIELDS), "reasons": reasons})
+    rows.sort(key=lambda row: row.get("lastSyncDateTime") or "")
+    return rows, complete
+
+
 # ---- Health report checks ----
 # Each check reuses a helper above and boils its rows down to a status
 # ("ok" or "warning"), a count, and one plain sentence. No names, no rows:
@@ -452,12 +482,26 @@ def _check_app_consents(backend) -> dict:
             "detailsTool": "list_risky_app_consents", "complete": complete}
 
 
+def _check_devices(backend) -> dict:
+    rows, complete = _device_findings(backend, 30)
+    stale = sum(1 for row in rows if "stale" in row["reasons"])
+    noncompliant = sum(1 for row in rows if "noncompliant" in row["reasons"])
+    if rows:
+        finding = (f"{_plural(len(rows), 'device')} {'needs' if len(rows) == 1 else 'need'} attention: "
+                   f"{stale} not synced in 30 days, {noncompliant} noncompliant.")
+    else:
+        finding = "Every managed device has synced in the last 30 days and is compliant."
+    return {"status": "warning" if rows else "ok", "count": len(rows), "finding": finding,
+            "detailsTool": "find_device_risks", "complete": complete}
+
+
 HEALTH_CHECKS = [
     ("Users without MFA", _check_mfa),
     ("Admin accounts", _check_admins),
     ("External mail forwarding", _check_forwarding),
     ("Risky app consents", _check_app_consents),
     ("Conditional Access", _check_conditional_access),
+    ("Device risks (30 days)", _check_devices),
     ("Inactive users (90 days)", _check_inactive),
     ("Licenses on disabled accounts", _check_licensed_disabled),
 ]
@@ -723,14 +767,38 @@ def list_risky_app_consents() -> dict:
 
 @mcp.tool(annotations=READ_ONLY)
 @audited
+def find_device_risks(days: int = 30) -> dict:
+    """Find Intune-managed devices that have stopped checking in or are out of compliance.
+
+    Use this for questions like "which devices haven't checked in?", "which
+    laptops are noncompliant?" or "any devices we've lost track of?".
+    A device is listed if its last Intune sync was at least `days` days ago
+    (default 30, between 1 and 365), reason "stale", or Intune marks it
+    noncompliant, reason "noncompliant". It can have both.
+
+    Returns device name, the user's UPN, operating system and version,
+    compliance state, last sync time, and reasons. Oldest sync first. Never
+    returns serial numbers or hardware IDs. At most 25 rows. scanComplete is
+    false if the tenant has more devices than one scan reads.
+
+    PowerShell comparison: Get-MgDeviceManagementManagedDevice.
+    Needs the DeviceManagementManagedDevices.Read.All permission and a
+    Microsoft Intune license in the tenant. Read-only.
+    """
+    rows, complete = _device_findings(get_backend(), days)
+    return mark_scan(cap_rows(rows), complete)
+
+
+@mcp.tool(annotations=READ_ONLY)
+@audited
 def tenant_health_report() -> dict:
     """Give a one-page security overview of the Microsoft 365 tenant.
 
     Use this for questions like "give me a security overview of this tenant"
-    or "what should I fix first?". Runs seven checks: users without MFA, admin
+    or "what should I fix first?". Runs eight checks: users without MFA, admin
     accounts, external mail forwarding, risky third-party app consents,
-    Conditional Access, users inactive for 90 days, and licenses on disabled
-    accounts.
+    Conditional Access, Intune devices that are stale (30 days) or
+    noncompliant, users inactive for 90 days, and licenses on disabled accounts.
 
     Returns one row per check: check name, status (warning, unavailable, or
     ok), a count, one plain-English finding, and detailsTool, the tool to run

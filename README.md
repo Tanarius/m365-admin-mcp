@@ -16,7 +16,7 @@ Screenshot: <img width="829" height="1261" alt="MCP Screenshot" src="https://git
 
 ## What it does
 
-Ten tools. All of them only read data.
+Eleven tools. All of them only read data.
 
 ### Admin basics
 
@@ -31,12 +31,13 @@ Ten tools. All of them only read data.
 
 | Tool | Example question | Graph call | License needed |
 | --- | --- | --- | --- |
-| `tenant_health_report()` | "Give me a security overview of this tenant." | Runs the seven checks below | Per check |
+| `tenant_health_report()` | "Give me a security overview of this tenant." | Runs eight checks, using the tools in this table plus the MFA and inactive-user checks | Per check |
 | `list_external_forwarding_rules()` | "Is anyone forwarding company mail outside the company?" | `GET /users/{id}/mailFolders/inbox/messageRules` for each enabled user | Exchange Online |
 | `list_privileged_users()` | "Who are our admins, and do they all have MFA?" | `GET /directoryRoles`, `/directoryRoles/{id}/members`, the MFA registration report | Entra ID P1 for MFA status |
 | `find_licensed_disabled_users()` | "Are we paying for licenses on disabled accounts?" | `GET /users?$filter=accountEnabled eq false` | None |
 | `conditional_access_summary()` | "Is MFA enforced for everyone? Is legacy sign-in blocked?" | `GET /identity/conditionalAccess/policies`, `/policies/identitySecurityDefaultsEnforcementPolicy` | Entra ID P1 |
 | `list_risky_app_consents()` | "Has anyone given a third-party app access to our mail?" | `GET /oauth2PermissionGrants`, `/servicePrincipals/{id}` | None |
+| `find_device_risks(days=30)` | "Which devices haven't checked in, or are out of compliance?" | `GET /deviceManagement/managedDevices` | Intune |
 
 Each tool is marked read-only and non-destructive in its MCP annotations, so the client knows it can't change anything.
 
@@ -57,6 +58,7 @@ Claude calls `tenant_health_report`, which returns one row per check:
 | External mail forwarding | warning | 2 mailboxes forward mail outside the company. 1 mailbox has only a disabled external forwarding rule. |
 | Risky app consents | warning | 3 third-party apps can access mail, files, contacts or the directory; 2 from unverified publishers. |
 | Conditional Access | warning | Legacy authentication is not blocked (the blocking policy is report-only). |
+| Device risks (30 days) | warning | 3 devices need attention: 2 not synced in 30 days, 2 noncompliant. |
 | Inactive users (90 days) | warning | 3 users have not signed in for 90 days or more. |
 | Licenses on disabled accounts | warning | 2 disabled accounts still hold 3 licenses. |
 
@@ -119,13 +121,13 @@ All ten are Microsoft Graph application permissions. All are read-only. This tab
 | `Policy.Read.All` | `conditional_access_summary` | Read Conditional Access and security defaults |
 | `DelegatedPermissionGrant.Read.All` | `list_risky_app_consents` | Read which apps users and admins consented to |
 | `Application.Read.All` | `list_risky_app_consents` | Read each app's name, owner and publisher |
-| `DeviceManagementManagedDevices.Read.All` | the planned device tool | Read Intune devices |
+| `DeviceManagementManagedDevices.Read.All` | `find_device_risks` | Read Intune devices |
 
 ## Licensing
 
 - **Entra ID P1** is needed for MFA registration data, sign-in activity, and Conditional Access. Without it, those tools and checks say so in plain English.
 - **Exchange Online** mailboxes are needed for the forwarding check. Users without a mailbox are skipped.
-- **Intune** will be needed for the planned device tool.
+- **Microsoft Intune** is needed for device data. Without it, the device tool and check say so.
 - A Microsoft 365 Business Premium trial includes all three.
 
 ## Quickstart in mock mode
@@ -199,7 +201,7 @@ Use a test tenant you own, never a production or client tenant. Several tools ne
 uv run pytest
 ```
 
-There are 84 tests. They cover every tool in mock mode, the row cap, scan limit, field trimming, the audit log, the tool annotations, and the Graph backend against simulated Graph responses: tenant lock, the write-permission guard, 403, the P1 license error, 429 retry, paging, 404, and an MFA report that hasn't filled in yet. They need no Microsoft account. GitHub Actions runs them on every push.
+There are 92 tests. They cover every tool in mock mode, the row cap, scan limit, field trimming, the audit log, the tool annotations, and the Graph backend against simulated Graph responses: tenant lock, the write-permission guard, 403, the P1 license error, 429 retry, paging, 404, a tenant without Intune, and an MFA report that hasn't filled in yet. They need no Microsoft account. GitHub Actions runs them on every push.
 
 ## Known limitations
 
@@ -215,7 +217,6 @@ There are 84 tests. They cover every tool in mock mode, the row cap, scan limit,
 
 Details in [NEXT.md](NEXT.md).
 
-- `find_device_risks`: Intune devices that are stale or out of compliance, added to the health report
 - Mailbox-level forwarding through Exchange Online
 - Roles assigned through Privileged Identity Management
 - Application permissions granted to apps
@@ -226,7 +227,7 @@ Details in [NEXT.md](NEXT.md).
 
 | Path | What it is |
 | --- | --- |
-| `server.py` | The MCP server, the ten tools, and the health report checks |
+| `server.py` | The MCP server, the eleven tools, and the health report checks |
 | `guardrails.py` | Field trimming, row cap, scan notes, audit log |
 | `mock_backend.py` | Fake tenant, read from `mock_users.json` |
 | `graph_backend.py` | Real tenant, through Microsoft Graph |

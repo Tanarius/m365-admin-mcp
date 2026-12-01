@@ -4,7 +4,6 @@ Ideas left out on purpose. Everything here stays read-only unless it says otherw
 
 ## Tools
 
-- **Device risks.** `find_device_risks(days=30)`: Intune devices that haven't synced in `days` or are noncompliant, added to `tenant_health_report` as an eighth check. Needs `DeviceManagementManagedDevices.Read.All` (already on the allowed list) and Intune.
 - **Mailbox-level forwarding.** Graph can't see forwarding set with `Set-Mailbox -ForwardingSmtpAddress`. Reading it needs Exchange Online PowerShell or the Exchange admin API, with its own read-only role.
 - **Roles from Privileged Identity Management.** Show roles someone is eligible for, not just active ones. Needs Entra ID P2 and `RoleEligibilitySchedule.Read.Directory`.
 - **Application permissions granted to apps.** `list_risky_app_consents` covers delegated grants. App-only grants live in `appRoleAssignments` and can be riskier, since they don't act as a signed-in user.

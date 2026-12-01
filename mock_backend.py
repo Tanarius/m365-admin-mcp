@@ -29,6 +29,7 @@ class MockBackend:
         self.conditional_access = data["conditionalAccess"]
         self.grants = data["oauth2PermissionGrants"]
         self.service_principals = data["servicePrincipals"]
+        self.devices = data["managedDevices"]
 
     def _last_sign_in(self, user: dict) -> str | None:
         """Turn "signed in N days ago" into the ISO date string Graph would send."""
@@ -142,6 +143,20 @@ class MockBackend:
             if user["id"] in admin_ids
         ]
         return rows, True
+
+    def managed_devices(self) -> tuple[list[dict], bool]:
+        """Every Intune device. Mirrors GET /deviceManagement/managedDevices.
+
+        lastSyncDaysAgo becomes a real date, like lastSignInDaysAgo, so the data
+        never goes stale. serialNumber and imei pass through: the tool must drop them.
+        """
+        rows = []
+        for device in self.devices:
+            row = {key: value for key, value in device.items() if key != "lastSyncDaysAgo"}
+            moment = self.now - timedelta(days=device["lastSyncDaysAgo"])
+            row["lastSyncDateTime"] = moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+            rows.append(row)
+        return rows[: config.MAX_SCAN], len(rows) <= config.MAX_SCAN
 
     def permission_grants(self) -> tuple[list[dict], bool]:
         """Every delegated permission grant. Mirrors GET /oauth2PermissionGrants."""

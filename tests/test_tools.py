@@ -16,7 +16,8 @@ FROZEN_NOW = datetime(2026, 11, 16, 12, 0, 0, tzinfo=timezone.utc)
 FORBIDDEN = ["mobilePhone", "streetAddress", "+1 555", "Main St", "conditions", "subjectContains", "billing@",
              "description", "Can manage all aspects", "disabledPlans", "skuId",
              "createdDateTime", "sessionControls", "signInFrequency", "group-pilot",
-             "principalId", "expiryTime", "homepage", "appId", "offline_access"]
+             "principalId", "expiryTime", "homepage", "appId", "offline_access",
+             "serialNumber", "imei", "SN-", "lastSyncDaysAgo"]
 
 
 @pytest.fixture(autouse=True)
@@ -378,6 +379,7 @@ def make_tenant_healthy(monkeypatch):
                         lambda: ([{"id": user["id"], "isMfaRegistered": True} for user in backend.users], True))
     monkeypatch.setattr(backend, "disabled_users", lambda: ([], True))
     monkeypatch.setattr(backend, "permission_grants", lambda: ([], True))
+    monkeypatch.setattr(backend, "managed_devices", lambda: ([], True))
     ca_policy("Block legacy authentication")["state"] = "enabled"
 
 
@@ -394,22 +396,24 @@ def test_health_report_mock_tenant_findings():
     assert checks["Risky app consents"]["finding"] == (
         "3 third-party apps can access mail, files, contacts or the directory; 2 from unverified publishers.")
     assert checks["Inactive users (90 days)"]["count"] == 3
+    assert checks["Device risks (30 days)"]["finding"] == (
+        "3 devices need attention: 2 not synced in 30 days, 2 noncompliant.")
     assert all(row["detailsTool"] for row in result["results"])
-    assert result["summary"] == "7 warnings, 0 unavailable, 0 ok."
+    assert result["summary"] == "8 warnings, 0 unavailable, 0 ok."
 
 
 def test_health_report_all_ok(monkeypatch):
     make_tenant_healthy(monkeypatch)
     result = server.tenant_health_report()
     assert {row["status"] for row in result["results"]} == {"ok"}
-    assert result["summary"] == "0 warnings, 0 unavailable, 7 ok."
+    assert result["summary"] == "0 warnings, 0 unavailable, 8 ok."
 
 
 def test_health_report_mixed_puts_warnings_first(monkeypatch):
     monkeypatch.setattr(server._backend, "disabled_users", lambda: ([], True))
     monkeypatch.setattr(server._backend, "permission_grants", lambda: ([], True))
     statuses = [row["status"] for row in server.tenant_health_report()["results"]]
-    assert statuses == ["warning"] * 5 + ["ok"] * 2
+    assert statuses == ["warning"] * 6 + ["ok"] * 2
 
 
 def test_health_report_one_failing_check_is_unavailable_and_the_rest_run(monkeypatch):
@@ -422,9 +426,9 @@ def test_health_report_one_failing_check_is_unavailable_and_the_rest_run(monkeyp
     result, checks = report_by_check()
     consents = checks["Risky app consents"]
     assert consents["status"] == "unavailable" and "DelegatedPermissionGrant.Read.All" in consents["finding"]
-    assert [row["status"] for row in result["results"]].count("warning") == 6
-    assert result["results"][6]["check"] == "Risky app consents"  # after warnings
-    assert result["summary"] == "6 warnings, 1 unavailable, 0 ok."
+    assert [row["status"] for row in result["results"]].count("warning") == 7
+    assert result["results"][7]["check"] == "Risky app consents"  # after warnings
+    assert result["summary"] == "7 warnings, 1 unavailable, 0 ok."
 
 
 def test_health_report_writes_one_audit_line_and_no_names(mock_tenant):
@@ -434,6 +438,48 @@ def test_health_report_writes_one_audit_line_and_no_names(mock_tenant):
     text = json.dumps(result).lower()
     for name in ["carla", "ben.carter", "frank", "fake mail reader", "gmail.com"]:
         assert name not in text
+
+
+# ---- find_device_risks ----
+
+def test_device_risks_reasons_and_order():
+    result = server.find_device_risks()
+    assert [(row["deviceName"], row["reasons"]) for row in result["results"]] == [
+        ("LAPTOP-DEV03", ["stale", "noncompliant"]),
+        ("LAPTOP-BEN02", ["stale"]),
+        ("IPHONE-CARLA", ["noncompliant"]),
+    ]
+    assert result["scanComplete"] is True
+
+
+def test_device_risks_rows_are_trimmed():
+    row = server.find_device_risks()["results"][1]
+    assert row == {"deviceName": "LAPTOP-BEN02", "userPrincipalName": "ben.carter@contoso.com",
+                   "operatingSystem": "Windows", "osVersion": "10.0.22631.4460", "complianceState": "compliant",
+                   "lastSyncDateTime": "2026-10-02T12:00:00Z", "reasons": ["stale"]}
+
+
+def test_device_risks_healthy_device_excluded():
+    names = [row["deviceName"] for row in server.find_device_risks()["results"]]
+    assert "LAPTOP-AVA01" not in names  # compliant, synced 2 days ago
+
+
+def test_device_risks_days_changes_what_is_stale():
+    names = [row["deviceName"] for row in server.find_device_risks(days=60)["results"]]
+    assert "LAPTOP-BEN02" not in names  # 45 days is not stale at 60
+    names = [row["deviceName"] for row in server.find_device_risks(days=1)["results"]]
+    assert "LAPTOP-AVA01" in names  # 2 days is stale at 1
+
+
+def test_device_risks_never_synced_counts_as_stale(monkeypatch):
+    monkeypatch.setattr(server._backend, "managed_devices", lambda: ([
+        {"deviceName": "NEW-PC", "complianceState": "unknown", "lastSyncDateTime": "0001-01-01T00:00:00Z"}], True))
+    assert server.find_device_risks()["results"][0]["reasons"] == ["stale"]
+
+
+def test_device_risks_rejects_bad_days():
+    assert "between 1 and 365" in server.find_device_risks(days=0)["error"]
+    assert "between 1 and 365" in server.find_device_risks(days=366)["error"]
 
 
 # ---- guardrail: row cap ----
@@ -479,6 +525,7 @@ def test_no_tool_leaks_personal_fields():
         server.conditional_access_summary(),
         server.list_risky_app_consents(),
         server.tenant_health_report(),
+        server.find_device_risks(days=1),
     ]
     text = json.dumps(outputs)
     for forbidden in FORBIDDEN:
@@ -527,7 +574,7 @@ def test_every_tool_is_annotated_read_only():
     assert set(tools) == {"get_user", "license_summary", "list_users_without_mfa", "find_inactive_users",
                           "list_external_forwarding_rules", "list_privileged_users",
                           "find_licensed_disabled_users", "conditional_access_summary",
-                          "list_risky_app_consents", "tenant_health_report"}
+                          "list_risky_app_consents", "tenant_health_report", "find_device_risks"}
     for name, tool in tools.items():
         assert tool.annotations is not None, name
         assert tool.annotations.read_only_hint is True, name

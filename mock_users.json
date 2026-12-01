@@ -297,5 +297,16 @@
                           "verifiedPublisher": {"displayName": null, "verifiedPublisherId": null, "addedDateTime": null}},
     "sp-weather": {"id": "sp-weather", "appId": "a1a1a1a1-0000-0000-0000-000000000005", "displayName": "Weather Widget", "appOwnerOrganizationId": "b0b0b0b0-0000-0000-0000-00000000b0b0", "homepage": "https://weather.example",
                    "verifiedPublisher": {"displayName": null, "verifiedPublisherId": null, "addedDateTime": null}}
-  }
+  },
+  "_managedDevicesComment": "Intune devices, shaped like GET /deviceManagement/managedDevices. lastSyncDaysAgo becomes a real lastSyncDateTime when the file loads. serialNumber and imei are here on purpose: the device tool must not return them.",
+  "managedDevices": [
+    {"id": "dev-1", "deviceName": "LAPTOP-AVA01", "userPrincipalName": "ava.nguyen@contoso.com", "operatingSystem": "Windows", "osVersion": "10.0.26100.2314",
+     "complianceState": "compliant", "lastSyncDaysAgo": 2, "serialNumber": "SN-AVA-0001", "imei": null},
+    {"id": "dev-2", "deviceName": "LAPTOP-BEN02", "userPrincipalName": "ben.carter@contoso.com", "operatingSystem": "Windows", "osVersion": "10.0.22631.4460",
+     "complianceState": "compliant", "lastSyncDaysAgo": 45, "serialNumber": "SN-BEN-0002", "imei": null},
+    {"id": "dev-3", "deviceName": "IPHONE-CARLA", "userPrincipalName": "carla.diaz@contoso.com", "operatingSystem": "iOS", "osVersion": "17.5.1",
+     "complianceState": "noncompliant", "lastSyncDaysAgo": 1, "serialNumber": "SN-CARLA-0003", "imei": "35 000000 000000 3"},
+    {"id": "dev-4", "deviceName": "LAPTOP-DEV03", "userPrincipalName": "dev.patel@contoso.com", "operatingSystem": "Windows", "osVersion": "10.0.19045.5131",
+     "complianceState": "noncompliant", "lastSyncDaysAgo": 120, "serialNumber": "SN-DEV-0004", "imei": null}
+  ]
 }

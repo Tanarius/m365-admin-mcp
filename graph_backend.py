@@ -142,6 +142,13 @@ class GraphBackend:
                 "This tool needs an Entra ID P1 (or higher) license in the tenant. "
                 "Microsoft only provides sign-in and MFA registration data to premium tenants."
             )
+        # Unconfirmed: the wording Graph is believed to use for Intune calls in a
+        # tenant without an Intune license. Not yet seen on a real tenant.
+        if "not applicable to target tenant" in response.text:
+            raise GraphError(
+                "This tool needs Microsoft Intune in the tenant. Microsoft only has device data "
+                "for tenants licensed for Intune (included in Microsoft 365 Business Premium and E3/E5)."
+            )
         if response.status_code == 403:
             raise GraphError(
                 f"Microsoft Graph refused this call (403). The app registration is missing the application "
@@ -278,6 +285,19 @@ class GraphBackend:
             "/reports/authenticationMethods/userRegistrationDetails",
             {"$filter": "isAdmin eq true"},
             "AuditLog.Read.All",
+        )
+
+    def managed_devices(self) -> tuple[list[dict], bool]:
+        """Every Intune-managed device, up to MAX_SCAN. Returns (rows, complete).
+
+        Filtering happens in Python, not with $filter, because Graph's filter
+        support on these fields is unreliable. PowerShell comparison:
+        Get-MgDeviceManagementManagedDevice -All.
+        """
+        return self._get_all(
+            "/deviceManagement/managedDevices",
+            {"$select": "deviceName,userPrincipalName,operatingSystem,osVersion,complianceState,lastSyncDateTime"},
+            "DeviceManagementManagedDevices.Read.All",
         )
 
     def permission_grants(self) -> tuple[list[dict], bool]:
