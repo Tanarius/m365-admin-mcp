@@ -361,6 +361,81 @@ def test_risky_consent_for_a_deleted_app_still_shows():
     assert "Unknown app (sp-quicknotes)" in names
 
 
+# ---- tenant_health_report ----
+
+def report_by_check():
+    result = server.tenant_health_report()
+    return result, {row["check"]: row for row in result["results"]}
+
+
+def make_tenant_healthy(monkeypatch):
+    """Patch the mock tenant so every check passes."""
+    backend = server._backend
+    monkeypatch.setattr(backend, "users_without_mfa", lambda: [])
+    monkeypatch.setattr(backend, "inactive_users", lambda cutoff: [])
+    monkeypatch.setattr(backend, "inbox_rules", lambda user_id: [])
+    monkeypatch.setattr(backend, "admin_registration_details",
+                        lambda: ([{"id": user["id"], "isMfaRegistered": True} for user in backend.users], True))
+    monkeypatch.setattr(backend, "disabled_users", lambda: ([], True))
+    monkeypatch.setattr(backend, "permission_grants", lambda: ([], True))
+    ca_policy("Block legacy authentication")["state"] = "enabled"
+
+
+def test_health_report_mock_tenant_findings():
+    result, checks = report_by_check()
+    assert checks["Users without MFA"]["finding"] == "3 users have no MFA registered."
+    assert checks["Admin accounts"]["finding"] == "1 admin has no MFA registered."
+    assert checks["External mail forwarding"]["finding"] == (
+        "2 mailboxes forward mail outside the company. 1 mailbox has only a disabled external forwarding rule.")
+    assert checks["External mail forwarding"]["count"] == 3
+    assert checks["Licenses on disabled accounts"]["finding"] == "2 disabled accounts still hold 3 licenses."
+    assert checks["Conditional Access"]["finding"] == (
+        "Legacy authentication is not blocked (the blocking policy is report-only).")
+    assert checks["Risky app consents"]["finding"] == (
+        "3 third-party apps can access mail, files, contacts or the directory; 2 from unverified publishers.")
+    assert checks["Inactive users (90 days)"]["count"] == 3
+    assert all(row["detailsTool"] for row in result["results"])
+    assert result["summary"] == "7 warnings, 0 unavailable, 0 ok."
+
+
+def test_health_report_all_ok(monkeypatch):
+    make_tenant_healthy(monkeypatch)
+    result = server.tenant_health_report()
+    assert {row["status"] for row in result["results"]} == {"ok"}
+    assert result["summary"] == "0 warnings, 0 unavailable, 7 ok."
+
+
+def test_health_report_mixed_puts_warnings_first(monkeypatch):
+    monkeypatch.setattr(server._backend, "disabled_users", lambda: ([], True))
+    monkeypatch.setattr(server._backend, "permission_grants", lambda: ([], True))
+    statuses = [row["status"] for row in server.tenant_health_report()["results"]]
+    assert statuses == ["warning"] * 5 + ["ok"] * 2
+
+
+def test_health_report_one_failing_check_is_unavailable_and_the_rest_run(monkeypatch):
+    from errors import GraphError
+
+    def refuse():
+        raise GraphError("Microsoft Graph refused this call (403). ... DelegatedPermissionGrant.Read.All ...")
+
+    monkeypatch.setattr(server._backend, "permission_grants", refuse)
+    result, checks = report_by_check()
+    consents = checks["Risky app consents"]
+    assert consents["status"] == "unavailable" and "DelegatedPermissionGrant.Read.All" in consents["finding"]
+    assert [row["status"] for row in result["results"]].count("warning") == 6
+    assert result["results"][6]["check"] == "Risky app consents"  # after warnings
+    assert result["summary"] == "6 warnings, 1 unavailable, 0 ok."
+
+
+def test_health_report_writes_one_audit_line_and_no_names(mock_tenant):
+    result = server.tenant_health_report()
+    entries = read_audit(mock_tenant)
+    assert [entry["tool"] for entry in entries] == ["tenant_health_report"]
+    text = json.dumps(result).lower()
+    for name in ["carla", "ben.carter", "frank", "fake mail reader", "gmail.com"]:
+        assert name not in text
+
+
 # ---- guardrail: row cap ----
 
 def test_row_cap_truncates_and_says_so(monkeypatch):
@@ -403,6 +478,7 @@ def test_no_tool_leaks_personal_fields():
         server.find_licensed_disabled_users(),
         server.conditional_access_summary(),
         server.list_risky_app_consents(),
+        server.tenant_health_report(),
     ]
     text = json.dumps(outputs)
     for forbidden in FORBIDDEN:
@@ -451,7 +527,7 @@ def test_every_tool_is_annotated_read_only():
     assert set(tools) == {"get_user", "license_summary", "list_users_without_mfa", "find_inactive_users",
                           "list_external_forwarding_rules", "list_privileged_users",
                           "find_licensed_disabled_users", "conditional_access_summary",
-                          "list_risky_app_consents"}
+                          "list_risky_app_consents", "tenant_health_report"}
     for name, tool in tools.items():
         assert tool.annotations is not None, name
         assert tool.annotations.read_only_hint is True, name

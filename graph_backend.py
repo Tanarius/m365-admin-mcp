@@ -18,13 +18,10 @@ import httpx
 import msal
 
 import config
+from errors import GraphError  # noqa: F401  (re-exported: tests import it from here)
 
 GRAPH = "https://graph.microsoft.com/v1.0"
 GUID = re.compile(r"^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$")
-
-
-class GraphError(Exception):
-    """A Graph problem, already translated into a plain-English message."""
 
 
 def _claims(token: str) -> dict:

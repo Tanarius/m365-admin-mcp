@@ -13,6 +13,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
 
 import config
+from errors import GraphError
 from guardrails import add_note, audited, cap_rows, mark_scan, trim
 from mock_backend import MockBackend
 
@@ -346,6 +347,123 @@ def _risky_consent_findings(backend) -> tuple[list[dict], bool]:
     return rows, complete
 
 
+# ---- Health report checks ----
+# Each check reuses a helper above and boils its rows down to a status
+# ("ok" or "warning"), a count, and one plain sentence. No names, no rows:
+# the report is a summary, and each check names the tool to run for details.
+
+
+def _plural(count: int, word: str, plural: str | None = None) -> str:
+    return f"{count} {word if count == 1 else (plural or word + 's')}"
+
+
+def _check_mfa(backend) -> dict:
+    missing_mfa = len(_users_without_mfa_rows(backend))
+    unknown, _, complete = _mfa_report_gap(backend)
+    sentences = []
+    if missing_mfa:
+        sentences.append(f"{_plural(missing_mfa, 'user')} {'has' if missing_mfa == 1 else 'have'} no MFA registered.")
+    if unknown:
+        sentences.append(f"MFA status is unknown for {_plural(unknown, 'user')}: Microsoft's report is incomplete.")
+    finding = " ".join(sentences) or "Every user has MFA registered."
+    return {"status": "warning" if sentences else "ok", "count": missing_mfa + (unknown or 0),
+            "finding": finding, "detailsTool": "list_users_without_mfa", "complete": complete}
+
+
+def _check_inactive(backend) -> dict:
+    count = len(_inactive_user_rows(backend, 90))
+    finding = (f"{_plural(count, 'user')} {'has' if count == 1 else 'have'} not signed in for 90 days or more."
+               if count else "No users have been inactive for 90 days or more.")
+    return {"status": "warning" if count else "ok", "count": count, "finding": finding,
+            "detailsTool": "find_inactive_users", "complete": True}
+
+
+def _check_forwarding(backend) -> dict:
+    rows, complete = _forwarding_findings(backend)
+    enabled = len({row["userPrincipalName"] for row in rows if row["isEnabled"]})
+    disabled_only = len({row["userPrincipalName"] for row in rows}) - enabled
+    sentences = []
+    if enabled:
+        sentences.append(f"{_plural(enabled, 'mailbox', 'mailboxes')} "
+                         f"{'forwards' if enabled == 1 else 'forward'} mail outside the company.")
+    if disabled_only:
+        sentences.append("1 mailbox has only a disabled external forwarding rule." if disabled_only == 1
+                         else f"{disabled_only} mailboxes have only disabled external forwarding rules.")
+    finding = " ".join(sentences) or "No inbox rules forward mail outside the company."
+    return {"status": "warning" if rows else "ok", "count": enabled + disabled_only, "finding": finding,
+            "detailsTool": "list_external_forwarding_rules", "complete": complete}
+
+
+def _check_admins(backend) -> dict:
+    rows, complete, global_admin_count = _privileged_findings(backend)
+    users = [row for row in rows if row["principalType"] == "user"]
+    no_mfa = sum(1 for row in users if row["isMfaRegistered"] is False)
+    unknown = sum(1 for row in users if row["isMfaRegistered"] is None)
+    sentences = []
+    if no_mfa:
+        sentences.append(f"{_plural(no_mfa, 'admin')} {'has' if no_mfa == 1 else 'have'} no MFA registered.")
+    if unknown:
+        sentences.append(f"MFA status is unknown for {_plural(unknown, 'admin')}.")
+    global_note = _global_admin_note(global_admin_count)
+    if global_note:
+        sentences.append(global_note)
+    finding = " ".join(sentences) or (
+        f"All {_plural(len(users), 'admin user')} have MFA registered; {global_admin_count} Global Administrators."
+    )
+    return {"status": "warning" if sentences else "ok", "count": no_mfa + unknown, "finding": finding,
+            "detailsTool": "list_privileged_users", "complete": complete}
+
+
+def _check_licensed_disabled(backend) -> dict:
+    rows, complete, licenses_held = _licensed_disabled_findings(backend)
+    finding = (f"{_plural(len(rows), 'disabled account')} still {'holds' if len(rows) == 1 else 'hold'} "
+               f"{_plural(licenses_held, 'license')}." if rows else "No disabled accounts hold licenses.")
+    return {"status": "warning" if rows else "ok", "count": len(rows), "finding": finding,
+            "detailsTool": "find_licensed_disabled_users", "complete": complete}
+
+
+def _check_conditional_access(backend) -> dict:
+    summary = _conditional_access_findings(backend)
+    sentences = []
+    if not (summary["securityDefaultsEnabled"] or summary["mfaRequiredForAllUsers"]):
+        sentences.append("Nothing requires MFA for all users.")
+    if not summary["legacyAuthBlocked"]:
+        sentences.append("Legacy authentication is not blocked"
+                         + (" (the blocking policy is report-only)." if summary["legacyAuthBlockReportOnly"] else "."))
+    finding = " ".join(sentences) or "MFA is required for all users and legacy authentication is blocked."
+    return {"status": "warning" if sentences else "ok", "count": len(sentences), "finding": finding,
+            "detailsTool": "conditional_access_summary", "complete": summary["complete"]}
+
+
+def _check_app_consents(backend) -> dict:
+    rows, complete = _risky_consent_findings(backend)
+    unverified = sum(1 for row in rows if row["verifiedPublisher"] is None)
+    if rows:
+        finding = f"{_plural(len(rows), 'third-party app')} can access mail, files, contacts or the directory"
+        if unverified == len(rows):
+            finding += "; none from a verified publisher." if unverified > 1 else ", from an unverified publisher."
+        elif unverified:
+            finding += f"; {unverified} from unverified publishers." if unverified > 1 else "; 1 from an unverified publisher."
+        else:
+            finding += "."
+    else:
+        finding = "No third-party apps hold risky delegated permissions."
+    return {"status": "warning" if rows else "ok", "count": len(rows), "finding": finding,
+            "detailsTool": "list_risky_app_consents", "complete": complete}
+
+
+HEALTH_CHECKS = [
+    ("Users without MFA", _check_mfa),
+    ("Admin accounts", _check_admins),
+    ("External mail forwarding", _check_forwarding),
+    ("Risky app consents", _check_app_consents),
+    ("Conditional Access", _check_conditional_access),
+    ("Inactive users (90 days)", _check_inactive),
+    ("Licenses on disabled accounts", _check_licensed_disabled),
+]
+STATUS_ORDER = {"warning": 0, "unavailable": 1, "ok": 2}
+
+
 # ---- Tools ----
 
 
@@ -601,6 +719,44 @@ def list_risky_app_consents() -> dict:
     """
     rows, complete = _risky_consent_findings(get_backend())
     return mark_scan(cap_rows(rows), complete)
+
+
+@mcp.tool(annotations=READ_ONLY)
+@audited
+def tenant_health_report() -> dict:
+    """Give a one-page security overview of the Microsoft 365 tenant.
+
+    Use this for questions like "give me a security overview of this tenant"
+    or "what should I fix first?". Runs seven checks: users without MFA, admin
+    accounts, external mail forwarding, risky third-party app consents,
+    Conditional Access, users inactive for 90 days, and licenses on disabled
+    accounts.
+
+    Returns one row per check: check name, status (warning, unavailable, or
+    ok), a count, one plain-English finding, and detailsTool, the tool to run
+    for the full list. Warnings come first. This report gives counts only, never
+    names; follow up with detailsTool for specifics.
+
+    A check that can't run (for example, the tenant lacks Entra ID P1, or a
+    permission is missing) is marked unavailable with the reason, and the other
+    checks still run. Each check needs the same permissions and licenses as its
+    detailsTool. Read-only. The whole report is one entry in the audit log.
+    """
+    backend = get_backend()
+    rows, complete = [], True
+    for name, check in HEALTH_CHECKS:
+        try:
+            outcome = check(backend)
+        except GraphError as error:
+            outcome = {"status": "unavailable", "count": 0, "finding": str(error),
+                       "detailsTool": None, "complete": True}
+        complete = complete and outcome.pop("complete")
+        rows.append({"check": name, **outcome})
+    rows.sort(key=lambda row: STATUS_ORDER[row["status"]])
+    result = cap_rows(rows)
+    counts = {status: sum(1 for row in rows if row["status"] == status) for status in STATUS_ORDER}
+    result["summary"] = f"{counts['warning']} warnings, {counts['unavailable']} unavailable, {counts['ok']} ok."
+    return mark_scan(result, complete)
 
 
 if __name__ == "__main__":

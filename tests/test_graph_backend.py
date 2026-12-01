@@ -239,6 +239,18 @@ def test_risky_consents_through_graph_look_up_each_app_once():
     assert all(request.method == "GET" for request in seen)
 
 
+# ---- health report ----
+
+def test_health_report_survives_every_check_failing():
+    # A fresh app registration with no consent: every call is refused.
+    server._backend = make_backend(lambda request: httpx.Response(403, json={"error": {"code": "Authorization_RequestDenied"}}))
+    result = server.tenant_health_report()
+    assert result["count"] == 7
+    assert {row["status"] for row in result["results"]} == {"unavailable"}
+    assert all("403" in row["finding"] for row in result["results"])
+    assert result["summary"] == "0 warnings, 7 unavailable, 0 ok."
+
+
 # ---- MFA report lag (seen live in a new test tenant) ----
 
 def test_empty_mfa_report_in_a_new_tenant_says_incomplete():
