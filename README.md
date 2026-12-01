@@ -6,11 +6,13 @@ An MCP server that lets Claude answer Microsoft 365 and Entra ID admin and secur
 
 It gives an AI assistant read-only access to admin data, with limits on what it can see and a log of everything it asks.
 
+## Why I built this
+
+At an MSP I check MFA gaps and stale accounts across many tenants. I wanted to see if an AI could do that safely.
+
 ## Demo
 
-Screenshot: coming soon.
-
-Video (2 minutes): coming soon.
+Screenshot: <img width="829" height="1261" alt="MCP Screenshot" src="https://github.com/user-attachments/assets/8c6de63f-7c19-4a7c-bcc3-0580aa2daecd" />
 
 ## What it does
 
