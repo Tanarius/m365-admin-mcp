@@ -74,6 +74,11 @@ class GraphBackend:
         and a sleep that doesn't really wait. In normal use all are left alone.
         """
         self._sleep = sleep
+        if not config.TENANT_ID:
+            raise GraphError(
+                "MODE=graph but TENANT_ID is empty. Put TENANT_ID, CLIENT_ID and CLIENT_SECRET in a file named "
+                "exactly .env in the project folder (not .env.example)."
+            )
         if not GUID.match(config.TENANT_ID):
             raise GraphError("TENANT_ID in .env must be the tenant's ID (a GUID), not a domain name.")
         if get_token is None:

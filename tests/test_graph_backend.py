@@ -55,6 +55,19 @@ def test_tenant_lock_refuses_wrong_tenant():
         make_backend(lambda request: page([]), token_tenant=OTHER_TENANT)
 
 
+def test_empty_tenant_id_points_at_the_env_file(monkeypatch):
+    monkeypatch.setattr(config, "TENANT_ID", "")
+    with pytest.raises(GraphError, match=r"exactly \.env .*not \.env\.example"):
+        make_backend(lambda request: page([]))
+
+
+def test_startup_message_names_the_mode(monkeypatch):
+    monkeypatch.setattr(config, "MODE", "graph")
+    assert "mode=graph" in server.startup_message() and TENANT in server.startup_message()
+    monkeypatch.setattr(config, "MODE", "mock")
+    assert "mode=mock" in server.startup_message()
+
+
 def test_tenant_id_must_be_a_guid(monkeypatch):
     monkeypatch.setattr(config, "TENANT_ID", "contoso.onmicrosoft.com")
     with pytest.raises(GraphError, match="GUID"):

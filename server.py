@@ -400,6 +400,26 @@ def find_licensed_disabled_users() -> dict:
     return mark_scan(result, complete)
 
 
+def startup_message() -> str:
+    """One line saying which tenant the server is about to answer from."""
+    if config.MODE == "graph":
+        return f"m365-admin-mcp: mode=graph, signed in to tenant {config.TENANT_ID}, tenant lock and permission check passed"
+    return "m365-admin-mcp: mode=mock, using the fake tenant in mock_users.json"
+
+
 if __name__ == "__main__":
-    get_backend()  # connect first, so a bad .env or the tenant lock stops the server before it starts
-    mcp.run()  # stdio: talks to Claude through this program's input and output
+    import sys
+
+    # Connect first, so a bad .env, the tenant lock, or a write permission stops
+    # the server before it starts. Errors and status go to stderr: stdout is
+    # reserved for talking to Claude over stdio.
+    try:
+        get_backend()
+    except Exception as error:
+        print(f"m365-admin-mcp: not starting. {error}", file=sys.stderr)
+        sys.exit(1)
+    print(startup_message(), file=sys.stderr)
+    try:
+        mcp.run()  # stdio: talks to Claude through this program's input and output
+    except KeyboardInterrupt:
+        print("m365-admin-mcp: stopped.", file=sys.stderr)
