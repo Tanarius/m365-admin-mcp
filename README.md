@@ -240,4 +240,4 @@ MIT. See [LICENSE](LICENSE).
 
 ---
 
-Built with Claude Code. I designed the guardrails and tested every tool.
+Built with Claude Code. I designed the guardrails, tested every tool, and verified the security checks against a live Microsoft 365 test tenant.
