@@ -127,7 +127,7 @@ All ten are Microsoft Graph application permissions. All are read-only. This tab
 
 - **Entra ID P1** is needed for MFA registration data, sign-in activity, and Conditional Access. Without it, those tools and checks say so in plain English.
 - **Exchange Online** mailboxes are needed for the forwarding check. Users without a mailbox are skipped.
-- **Microsoft Intune** is needed for device data. Without it, the device tool and check say so.
+- **Microsoft Intune** is needed for device data. Without it, or before Intune finishes setting up in a new tenant, the device tool and check say so.
 - A Microsoft 365 Business Premium trial includes all three.
 
 ## Quickstart in mock mode
@@ -201,7 +201,33 @@ Use a test tenant you own, never a production or client tenant. Several tools ne
 uv run pytest
 ```
 
-There are 92 tests. They cover every tool in mock mode, the row cap, scan limit, field trimming, the audit log, the tool annotations, and the Graph backend against simulated Graph responses: tenant lock, the write-permission guard, 403, the P1 license error, 429 retry, paging, 404, a tenant without Intune, and an MFA report that hasn't filled in yet. They need no Microsoft account. GitHub Actions runs them on every push.
+There are 97 tests. They cover every tool in mock mode, the row cap, scan limit, field trimming, the audit log, the tool annotations, and the Graph backend against simulated Graph responses: tenant lock, the write-permission guard, 403, the P1 license error, 429 retry, paging, 404, a tenant where Intune isn't set up yet, and an MFA report that hasn't filled in yet. They need no Microsoft account. GitHub Actions runs them on every push.
+
+## Tested against a live tenant
+
+I set up a Microsoft 365 Business Premium trial tenant as a test lab. I planted problems for the tools to find, plus controls they must not flag, then ran every tool against it from Claude Desktop.
+
+| Tool | What was planted | Result |
+| --- | --- | --- |
+| `list_external_forwarding_rules` | One user forwarding all mail to a personal address. Control: another user forwarding to an internal address. | Flagged the external rule only |
+| `list_privileged_users` | Three Global Admins, one of them with no MFA, and an Exchange Admin | All four admins listed, `globalAdminCount: 3` |
+| `find_licensed_disabled_users` | One account blocked from sign-in that still holds a license | Found it, 1 license |
+| `conditional_access_summary` | An MFA policy that's on, and a legacy-auth block left in report-only | MFA required for everyone; legacy auth reported as not blocked because the policy is report-only |
+| `list_risky_app_consents` | A test app with org-wide `Mail.ReadWrite` from an unverified publisher. Control: a Microsoft app's grant. | Flagged the test app only |
+| `license_summary`, `get_user` | | Matched the tenant |
+| `tenant_health_report` | All of the above | Every check matched, and the whole report was one audit log line |
+
+Not verified live yet:
+
+- **MFA status** (`list_users_without_mfa`, and the MFA column in `list_privileged_users`). Microsoft's MFA registration report hadn't filled in for the new tenant, so both tools correctly reported the results as incomplete instead of guessing.
+- **`find_device_risks`.** Intune hadn't finished setting up in the trial tenant. It's tested in mock mode and against simulated Graph responses only.
+- **`find_inactive_users`.** Nobody in a new tenant has been inactive for 90 days.
+
+What live testing changed:
+
+- **The MFA tool returned `count: 0` when Microsoft's report was empty.** That looks like "everyone has MFA" when the real answer is "unknown", which is the worst way for a security check to fail. It now compares the report with the directory and returns `reportIncomplete: true` with a note.
+- **The device tool said the tenant wasn't licensed for Intune when it was.** It now reports that Intune isn't set up yet.
+- **The audit log didn't show whether a call ran against the mock or the real tenant.** Every line now records the mode, and incomplete results are marked.
 
 ## Known limitations
 
@@ -243,4 +269,4 @@ MIT. See [LICENSE](LICENSE).
 
 ---
 
-Built with Claude Code. I designed the guardrails, tested every tool, and verified the security checks against a live Microsoft 365 test tenant.
+Built with Claude Code. I designed the guardrails, tested every tool in mock mode, and ran them against a live Microsoft 365 test tenant with planted findings. See [Tested against a live tenant](#tested-against-a-live-tenant) for what was and wasn't verified.
