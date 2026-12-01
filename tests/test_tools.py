@@ -97,6 +97,36 @@ def test_find_inactive_users_rejects_bad_days():
     assert "days must be" in server.find_inactive_users(days=0)["error"]
 
 
+def test_mfa_report_complete_says_so():
+    result = server.list_users_without_mfa()
+    assert result["reportIncomplete"] is False
+    assert "note" not in result and result["scanComplete"] is True
+
+
+def test_empty_mfa_report_is_not_reported_as_everyone_has_mfa(monkeypatch):
+    # A new tenant: Microsoft's report hasn't filled in yet.
+    monkeypatch.setattr(server._backend, "users_without_mfa", lambda: [])
+    monkeypatch.setattr(server._backend, "registration_details", lambda: ([], True))
+    result = server.list_users_without_mfa()
+    assert result["count"] == 0
+    assert result["reportIncomplete"] is True
+    assert "missing 9 of 9 enabled users" in result["note"]
+
+
+def test_partly_filled_mfa_report_counts_the_missing_users(monkeypatch):
+    full_report, _ = server._backend.registration_details()
+    monkeypatch.setattr(server._backend, "registration_details", lambda: (full_report[:3], True))
+    result = server.list_users_without_mfa()
+    assert result["reportIncomplete"] is True
+    assert "missing 6 of 9" in result["note"]
+
+
+def test_privileged_users_notes_unknown_mfa_status(monkeypatch):
+    monkeypatch.setattr(server._backend, "admin_registration_details", lambda: ([], True))
+    result = server.list_privileged_users()
+    assert "unknown for 3 admin user(s)" in result["note"]
+
+
 # ---- list_external_forwarding_rules ----
 
 def forwarding_by_user():

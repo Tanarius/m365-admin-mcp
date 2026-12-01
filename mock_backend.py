@@ -140,6 +140,20 @@ class MockBackend:
         ]
         return rows, True
 
+    def registration_details(self) -> tuple[list[dict], bool]:
+        """The whole MFA registration report. Mirrors userRegistrationDetails with no filter."""
+        rows = [
+            {
+                "id": user["id"],
+                "userPrincipalName": user["userPrincipalName"],
+                "userDisplayName": user["displayName"],
+                "isMfaRegistered": user["isMfaRegistered"],
+                "methodsRegistered": user["methodsRegistered"],
+            }
+            for user in self.users
+        ]
+        return rows[: config.MAX_SCAN], len(rows) <= config.MAX_SCAN
+
     def inactive_users(self, cutoff: datetime) -> list[dict]:
         """Users whose last sign-in was on or before `cutoff`.
 

@@ -63,6 +63,23 @@ def _users_without_mfa_rows(backend) -> list[dict]:
     return [trim(row, MFA_FIELDS) for row in backend.users_without_mfa()]
 
 
+def _mfa_report_gap(backend) -> tuple[int | None, int, bool]:
+    """How many enabled users Microsoft's MFA registration report doesn't list.
+
+    Returns (missing, enabled_count, complete). An empty or partial report must
+    never read as "everyone has MFA", so the MFA tools use this to say their
+    answer is incomplete. If either list hit MAX_SCAN, the comparison would
+    miscount, so missing is None and complete is False.
+    """
+    users, users_complete = backend.enabled_users()
+    report, report_complete = backend.registration_details()
+    if not (users_complete and report_complete):
+        return None, len(users), False
+    reported = {row["id"] for row in report}
+    missing = sum(1 for user in users if user["id"] not in reported)
+    return missing, len(users), True
+
+
 def _inactive_user_rows(backend, days: int) -> list[dict]:
     """Users whose last sign-in was at least `days` days ago."""
     if not 1 <= days <= 3650:
@@ -258,10 +275,26 @@ def list_users_without_mfa() -> dict:
 
     Use this for questions like "who isn't set up for MFA?". Returns each
     user's UPN, display name, and registered methods. At most 25 users; the
-    result says if there are more. Read-only. On a real tenant this needs an
-    Entra ID P1 license.
+    result says if there are more.
+
+    The list comes from Microsoft's MFA registration report, which can lag
+    behind the directory (in a new tenant, by a day or more). reportIncomplete
+    is true when the report is missing some enabled users; then an empty or
+    short list does NOT mean everyone has MFA, and the note says how many users
+    are unknown. Read-only. On a real tenant this needs an Entra ID P1 license.
     """
-    return cap_rows(_users_without_mfa_rows(get_backend()))
+    backend = get_backend()
+    result = cap_rows(_users_without_mfa_rows(backend))
+    missing, enabled_count, complete = _mfa_report_gap(backend)
+    result["reportIncomplete"] = bool(missing)
+    if missing:
+        add_note(
+            result,
+            f"Microsoft's MFA registration report is missing {missing} of {enabled_count} enabled users, "
+            "so this list is incomplete: those users may also have no MFA. In a new tenant the report "
+            "can take a day or more to fill in.",
+        )
+    return mark_scan(result, complete)
 
 
 @mcp.tool(annotations=READ_ONLY)
@@ -330,6 +363,13 @@ def list_privileged_users() -> dict:
     note = _global_admin_note(global_admin_count)
     if note:
         add_note(result, note)
+    unknown = sum(1 for row in rows if row["principalType"] == "user" and row["isMfaRegistered"] is None)
+    if unknown:
+        add_note(
+            result,
+            f"MFA status is unknown for {unknown} admin user(s): Microsoft's MFA registration report "
+            "doesn't list them yet. Treat them as possibly without MFA.",
+        )
     return mark_scan(result, complete)
 
 

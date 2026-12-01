@@ -164,6 +164,22 @@ def test_retry_after_is_capped_at_30_seconds():
     assert waits == [30]
 
 
+# ---- MFA report lag (seen live in a new test tenant) ----
+
+def test_empty_mfa_report_in_a_new_tenant_says_incomplete():
+    def handler(request):
+        if request.url.path.endswith("/users"):
+            return page([{"id": "carol", "userPrincipalName": "carol@contoso.com", "displayName": "Carol"},
+                         {"id": "bob", "userPrincipalName": "bob@contoso.com", "displayName": "Bob"}])
+        return page([])  # the registration report hasn't filled in yet
+
+    server._backend = make_backend(handler)
+    result = server.list_users_without_mfa()
+    assert result["count"] == 0
+    assert result["reportIncomplete"] is True
+    assert "missing 2 of 2" in result["note"]
+
+
 # ---- paging and the row cap ----
 
 def test_paging_follows_next_link_and_stops_at_the_cap(monkeypatch):
@@ -171,6 +187,8 @@ def test_paging_follows_next_link_and_stops_at_the_cap(monkeypatch):
     calls = []
 
     def handler(request):
+        if request.url.params.get("$filter") != "isMfaRegistered eq false" and "next-page" not in str(request.url):
+            return page([])  # the report-gap check's users and full report: empty here
         calls.append(str(request.url))
         number = len(calls)
         rows = [{"userPrincipalName": f"user{number}{letter}@contoso.com", "userDisplayName": "X",

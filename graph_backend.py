@@ -278,6 +278,14 @@ class GraphBackend:
             "AuditLog.Read.All",
         )
 
+    def registration_details(self) -> tuple[list[dict], bool]:
+        """The whole MFA registration report, every user in it, up to MAX_SCAN.
+
+        Used to spot users the report doesn't list yet. In a new tenant the
+        report can stay empty for a day or more.
+        """
+        return self._get_all("/reports/authenticationMethods/userRegistrationDetails", None, "AuditLog.Read.All")
+
     def inactive_users(self, cutoff: datetime) -> list[dict]:
         """Users whose last sign-in was on or before `cutoff`."""
         cutoff_text = cutoff.strftime("%Y-%m-%dT%H:%M:%SZ")
