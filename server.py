@@ -294,6 +294,58 @@ def _conditional_access_findings(backend) -> dict:
     }
 
 
+RISKY_SCOPE_NAMES = {scope.lower(): scope for scope in config.RISKY_SCOPES}
+
+
+def _risky_consent_findings(backend) -> tuple[list[dict], bool]:
+    """Third-party apps that users or admins let read mail, files, contacts, or write the directory.
+
+    Returns (rows, complete). Grants are grouped by app. Apps owned by
+    Microsoft are skipped. One row per app with at least one risky scope:
+    "whole organization" if any risky grant is an admin consent, otherwise the
+    number of distinct users who consented. Unverified publishers first, then
+    whole-organization grants.
+    """
+    grants, complete = backend.permission_grants()
+    by_app: dict[str, list[dict]] = {}
+    for grant in grants:
+        by_app.setdefault(grant["clientId"], []).append(grant)
+
+    rows = []
+    for app_id, app_grants in by_app.items():
+        risky_grants = []
+        scopes: set[str] = set()
+        for grant in app_grants:
+            # scope is one space-separated string, sometimes with extra spaces.
+            found = {RISKY_SCOPE_NAMES[s.lower()] for s in (grant.get("scope") or "").split() if s.lower() in RISKY_SCOPE_NAMES}
+            if found:
+                risky_grants.append(grant)
+                scopes |= found
+        if not risky_grants:
+            continue
+        app = backend.service_principal(app_id)  # one lookup per app, only for risky ones
+        if app and app.get("appOwnerOrganizationId") in config.MICROSOFT_TENANT_IDS:
+            continue
+        publisher = ((app or {}).get("verifiedPublisher") or {}).get("displayName")
+        if any(grant.get("consentType") == "AllPrincipals" for grant in risky_grants):
+            consent_scope = "whole organization"
+        else:
+            users = {grant.get("principalId") for grant in risky_grants}
+            consent_scope = f"{len(users)} user" + ("" if len(users) == 1 else "s")
+        rows.append(
+            {
+                "appName": (app or {}).get("displayName") or f"Unknown app ({app_id})",
+                "verifiedPublisher": publisher,
+                "consentScope": consent_scope,
+                "riskyScopes": sorted(scopes),
+            }
+        )
+    rows.sort(
+        key=lambda row: (row["verifiedPublisher"] is not None, row["consentScope"] != "whole organization", row["appName"])
+    )
+    return rows, complete
+
+
 # ---- Tools ----
 
 
@@ -519,6 +571,36 @@ def conditional_access_summary() -> dict:
             "A policy that would block legacy authentication is report-only, so legacy sign-in is not blocked.",
         )
     return mark_scan(result, summary["complete"])
+
+
+@mcp.tool(annotations=READ_ONLY)
+@audited
+def list_risky_app_consents() -> dict:
+    """Find third-party apps that have been given delegated access to mail, files, contacts, or the directory.
+
+    Use this for questions like "has anyone given an app access to our mail?"
+    or "which third-party apps can read our files?". Consent phishing, tricking
+    a user into approving an app, is a common way into a mailbox.
+
+    Checks every delegated permission grant (user consents and admin consents),
+    skips apps owned by Microsoft, and keeps apps holding at least one risky
+    scope: Mail.Read, Mail.ReadWrite, Mail.Send, MailboxSettings.ReadWrite,
+    Files.Read.All, Files.ReadWrite.All, Sites.Read.All, Sites.ReadWrite.All,
+    Contacts.Read, Directory.ReadWrite.All, User.ReadWrite.All, or
+    full_access_as_user.
+
+    Returns one row per app: app name, verified publisher name (null when the
+    publisher isn't verified by Microsoft), consentScope ("whole organization"
+    for an admin consent, otherwise "N users"), and the risky scopes. Apps
+    from unverified publishers come first, then whole-organization grants.
+
+    Limits: covers delegated permissions only. Application permissions granted
+    to apps (appRoleAssignments) are not checked. At most 25 rows.
+    PowerShell comparison: Get-MgOauth2PermissionGrant plus Get-MgServicePrincipal.
+    Needs DelegatedPermissionGrant.Read.All and Application.Read.All. Read-only.
+    """
+    rows, complete = _risky_consent_findings(get_backend())
+    return mark_scan(cap_rows(rows), complete)
 
 
 if __name__ == "__main__":

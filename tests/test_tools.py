@@ -15,7 +15,8 @@ from mock_backend import MockBackend
 FROZEN_NOW = datetime(2026, 11, 16, 12, 0, 0, tzinfo=timezone.utc)
 FORBIDDEN = ["mobilePhone", "streetAddress", "+1 555", "Main St", "conditions", "subjectContains", "billing@",
              "description", "Can manage all aspects", "disabledPlans", "skuId",
-             "createdDateTime", "sessionControls", "signInFrequency", "group-pilot"]
+             "createdDateTime", "sessionControls", "signInFrequency", "group-pilot",
+             "principalId", "expiryTime", "homepage", "appId", "offline_access"]
 
 
 @pytest.fixture(autouse=True)
@@ -324,6 +325,42 @@ def test_ca_security_defaults_alone_cover_mfa_and_legacy_auth():
     assert result["count"] == 0 and "note" not in result
 
 
+# ---- list_risky_app_consents ----
+
+def test_risky_consents_found_and_sorted():
+    result = server.list_risky_app_consents()
+    assert result["results"] == [
+        {"appName": "Fake Mail Reader", "verifiedPublisher": None,
+         "consentScope": "whole organization", "riskyScopes": ["Mail.ReadWrite"]},
+        {"appName": "QuickNotes Sync", "verifiedPublisher": None,
+         "consentScope": "2 users", "riskyScopes": ["Mail.Read", "Mail.ReadWrite"]},
+        {"appName": "DocuDrive Pro", "verifiedPublisher": "DocuDrive Inc.",
+         "consentScope": "whole organization", "riskyScopes": ["Files.Read.All"]},
+    ]
+    assert result["scanComplete"] is True
+
+
+def test_risky_consents_skip_microsoft_and_harmless_apps():
+    names = [row["appName"] for row in server.list_risky_app_consents()["results"]]
+    assert "Microsoft Office" not in names  # owned by Microsoft, even with Mail.Read
+    assert "Weather Widget" not in names  # only User.Read
+
+
+def test_risky_consents_count_each_user_once():
+    server._backend.grants.append({"id": "g7", "clientId": "sp-quicknotes", "consentType": "Principal",
+                                   "principalId": "00000000-0000-0000-0000-000000000002",
+                                   "resourceId": "sp-other-api", "scope": "Mail.Send"})
+    quicknotes = server.list_risky_app_consents()["results"][1]
+    assert quicknotes["consentScope"] == "2 users"  # Ben's second grant doesn't make it 3
+    assert quicknotes["riskyScopes"] == ["Mail.Read", "Mail.ReadWrite", "Mail.Send"]
+
+
+def test_risky_consent_for_a_deleted_app_still_shows():
+    del server._backend.service_principals["sp-quicknotes"]
+    names = [row["appName"] for row in server.list_risky_app_consents()["results"]]
+    assert "Unknown app (sp-quicknotes)" in names
+
+
 # ---- guardrail: row cap ----
 
 def test_row_cap_truncates_and_says_so(monkeypatch):
@@ -365,6 +402,7 @@ def test_no_tool_leaks_personal_fields():
         server.list_privileged_users(),
         server.find_licensed_disabled_users(),
         server.conditional_access_summary(),
+        server.list_risky_app_consents(),
     ]
     text = json.dumps(outputs)
     for forbidden in FORBIDDEN:
@@ -412,7 +450,8 @@ def test_every_tool_is_annotated_read_only():
     tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
     assert set(tools) == {"get_user", "license_summary", "list_users_without_mfa", "find_inactive_users",
                           "list_external_forwarding_rules", "list_privileged_users",
-                          "find_licensed_disabled_users", "conditional_access_summary"}
+                          "find_licensed_disabled_users", "conditional_access_summary",
+                          "list_risky_app_consents"}
     for name, tool in tools.items():
         assert tool.annotations is not None, name
         assert tool.annotations.read_only_hint is True, name

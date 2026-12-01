@@ -275,5 +275,27 @@
        "grantControls": {"operator": "OR", "builtInControls": ["compliantDevice"], "authenticationStrength": null},
        "sessionControls": {"signInFrequency": {"value": 8, "type": "hours", "isEnabled": true}}}
     ]
+  },
+  "_oauth2PermissionGrantsComment": "Shaped like GET /oauth2PermissionGrants. clientId is the app's service principal. Principal grants are one user's consent; AllPrincipals is admin consent for everyone. principalId and expiryTime are here on purpose: the tool must not return them.",
+  "oauth2PermissionGrants": [
+    {"id": "g1", "clientId": "sp-fake-mail", "consentType": "AllPrincipals", "principalId": null, "resourceId": "sp-graph", "scope": "Mail.ReadWrite User.Read", "expiryTime": "2027-06-01T00:00:00Z"},
+    {"id": "g2", "clientId": "sp-quicknotes", "consentType": "Principal", "principalId": "00000000-0000-0000-0000-000000000002", "resourceId": "sp-graph", "scope": " mail.readwrite offline_access", "expiryTime": "2027-06-01T00:00:00Z"},
+    {"id": "g3", "clientId": "sp-quicknotes", "consentType": "Principal", "principalId": "00000000-0000-0000-0000-000000000005", "resourceId": "sp-graph", "scope": "Mail.Read User.Read", "expiryTime": "2027-06-01T00:00:00Z"},
+    {"id": "g4", "clientId": "sp-docudrive", "consentType": "AllPrincipals", "principalId": null, "resourceId": "sp-graph", "scope": "Files.Read.All User.Read openid profile", "expiryTime": "2027-06-01T00:00:00Z"},
+    {"id": "g5", "clientId": "sp-ms-first-party", "consentType": "AllPrincipals", "principalId": null, "resourceId": "sp-graph", "scope": "Mail.Read user_impersonation", "expiryTime": "2027-06-01T00:00:00Z"},
+    {"id": "g6", "clientId": "sp-weather", "consentType": "Principal", "principalId": "00000000-0000-0000-0000-000000000008", "resourceId": "sp-graph", "scope": "User.Read openid profile", "expiryTime": "2027-06-01T00:00:00Z"}
+  ],
+  "_servicePrincipalsComment": "Apps behind the grants, keyed by service principal id, shaped like GET /servicePrincipals/{id}. homepage and appId are here on purpose: the tool must not return them.",
+  "servicePrincipals": {
+    "sp-fake-mail": {"id": "sp-fake-mail", "appId": "a1a1a1a1-0000-0000-0000-000000000001", "displayName": "Fake Mail Reader", "appOwnerOrganizationId": "c0c0c0c0-0000-0000-0000-00000000c0c0", "homepage": null,
+                     "verifiedPublisher": {"displayName": null, "verifiedPublisherId": null, "addedDateTime": null}},
+    "sp-quicknotes": {"id": "sp-quicknotes", "appId": "a1a1a1a1-0000-0000-0000-000000000002", "displayName": "QuickNotes Sync", "appOwnerOrganizationId": "d0d0d0d0-0000-0000-0000-00000000d0d0", "homepage": "https://quicknotes.example",
+                      "verifiedPublisher": {"displayName": null, "verifiedPublisherId": null, "addedDateTime": null}},
+    "sp-docudrive": {"id": "sp-docudrive", "appId": "a1a1a1a1-0000-0000-0000-000000000003", "displayName": "DocuDrive Pro", "appOwnerOrganizationId": "e0e0e0e0-0000-0000-0000-00000000e0e0", "homepage": "https://docudrive.example",
+                     "verifiedPublisher": {"displayName": "DocuDrive Inc.", "verifiedPublisherId": "1234567", "addedDateTime": "2024-02-01T00:00:00Z"}},
+    "sp-ms-first-party": {"id": "sp-ms-first-party", "appId": "a1a1a1a1-0000-0000-0000-000000000004", "displayName": "Microsoft Office", "appOwnerOrganizationId": "f8cdef31-a31e-4b4a-93e4-5f571e91255a", "homepage": null,
+                          "verifiedPublisher": {"displayName": null, "verifiedPublisherId": null, "addedDateTime": null}},
+    "sp-weather": {"id": "sp-weather", "appId": "a1a1a1a1-0000-0000-0000-000000000005", "displayName": "Weather Widget", "appOwnerOrganizationId": "b0b0b0b0-0000-0000-0000-00000000b0b0", "homepage": "https://weather.example",
+                   "verifiedPublisher": {"displayName": null, "verifiedPublisherId": null, "addedDateTime": null}}
   }
 }

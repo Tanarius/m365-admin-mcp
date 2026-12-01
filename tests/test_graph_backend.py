@@ -205,6 +205,40 @@ def test_conditional_access_403_names_policy_read_all():
     assert "Policy.Read.All" in server.conditional_access_summary()["error"]
 
 
+# ---- risky app consents ----
+
+def test_risky_consents_through_graph_look_up_each_app_once():
+    seen = []
+    microsoft = "f8cdef31-a31e-4b4a-93e4-5f571e91255a"
+
+    def handler(request):
+        seen.append(request)
+        path = request.url.path
+        if path.endswith("/oauth2PermissionGrants"):
+            # Like the live test tenant: our fake app plus a Microsoft first-party grant.
+            return page([
+                {"clientId": "fake", "consentType": "AllPrincipals", "scope": "Mail.ReadWrite User.Read"},
+                {"clientId": "fake", "consentType": "Principal", "principalId": "u1", "scope": "Mail.Read"},
+                {"clientId": "ms", "consentType": "AllPrincipals", "scope": "user_impersonation Mail.Read"},
+                {"clientId": "harmless", "consentType": "AllPrincipals", "scope": "User.Read"},
+            ])
+        if path.endswith("/servicePrincipals/fake"):
+            return httpx.Response(200, json={"displayName": "Fake Mail Reader", "appOwnerOrganizationId": TENANT,
+                                             "verifiedPublisher": {"displayName": None}})
+        if path.endswith("/servicePrincipals/ms"):
+            return httpx.Response(200, json={"displayName": "Microsoft App", "appOwnerOrganizationId": microsoft})
+        return httpx.Response(500)
+
+    server._backend = make_backend(handler)
+    result = server.list_risky_app_consents()
+    assert [row["appName"] for row in result["results"]] == ["Fake Mail Reader"]
+    assert result["results"][0]["consentScope"] == "whole organization"
+    lookups = [request for request in seen if "/servicePrincipals/" in request.url.path]
+    assert len(lookups) == 2  # fake once (not twice), ms once, harmless never
+    assert lookups[0].url.params["$select"] == "displayName,appOwnerOrganizationId,verifiedPublisher"
+    assert all(request.method == "GET" for request in seen)
+
+
 # ---- MFA report lag (seen live in a new test tenant) ----
 
 def test_empty_mfa_report_in_a_new_tenant_says_incomplete():

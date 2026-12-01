@@ -38,6 +38,34 @@ MAX_SCAN = 500
 # unlike the role's display name, so we match on this.
 GLOBAL_ADMIN_TEMPLATE_ID = "62e90394-69f5-4237-9190-012177145e10"
 
+# Tenants that own Microsoft's own apps (Microsoft Services, and Microsoft's
+# corporate tenant). App consents owned by these are Microsoft first-party
+# apps, not third-party risks, so the app-consents tool skips them.
+MICROSOFT_TENANT_IDS = frozenset(
+    {
+        "f8cdef31-a31e-4b4a-93e4-5f571e91255a",
+        "72f988bf-86f1-41af-91ab-2d7cd011db47",
+    }
+)
+
+# Delegated permissions that give an app access to mail, files, contacts, or
+# write access to the directory. A third-party app holding any of these is
+# worth a look. Compared case-insensitively.
+RISKY_SCOPES = (
+    "Mail.Read",
+    "Mail.ReadWrite",
+    "Mail.Send",
+    "MailboxSettings.ReadWrite",
+    "Files.Read.All",
+    "Files.ReadWrite.All",
+    "Sites.Read.All",
+    "Sites.ReadWrite.All",
+    "Contacts.Read",
+    "Directory.ReadWrite.All",
+    "User.ReadWrite.All",
+    "full_access_as_user",
+)
+
 # Guardrail: the only Graph application permissions the app registration may
 # hold. All of them only read. If the access token carries any other permission
 # (for example User.ReadWrite.All), the server refuses to start. This catches

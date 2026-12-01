@@ -283,6 +283,21 @@ class GraphBackend:
             "AuditLog.Read.All",
         )
 
+    def permission_grants(self) -> tuple[list[dict], bool]:
+        """Every delegated permission grant: which app may act as users, with which scopes.
+
+        PowerShell comparison: Get-MgOauth2PermissionGrant -All.
+        """
+        return self._get_all("/oauth2PermissionGrants", None, "DelegatedPermissionGrant.Read.All")
+
+    def service_principal(self, object_id: str) -> dict | None:
+        """The app behind a grant: name, owning tenant, verified publisher. None if it's gone."""
+        return self._get(
+            f"{GRAPH}/servicePrincipals/{object_id}",
+            {"$select": "displayName,appOwnerOrganizationId,verifiedPublisher"},
+            "Application.Read.All",
+        )
+
     def conditional_access_policies(self) -> tuple[list[dict], bool]:
         """Every Conditional Access policy, in any state. Returns (rows, complete).
 

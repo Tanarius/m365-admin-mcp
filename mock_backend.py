@@ -27,6 +27,8 @@ class MockBackend:
         self.users_without_mailbox = set(data["usersWithoutMailbox"])
         self.roles = data["directoryRoles"]
         self.conditional_access = data["conditionalAccess"]
+        self.grants = data["oauth2PermissionGrants"]
+        self.service_principals = data["servicePrincipals"]
 
     def _last_sign_in(self, user: dict) -> str | None:
         """Turn "signed in N days ago" into the ISO date string Graph would send."""
@@ -140,6 +142,14 @@ class MockBackend:
             if user["id"] in admin_ids
         ]
         return rows, True
+
+    def permission_grants(self) -> tuple[list[dict], bool]:
+        """Every delegated permission grant. Mirrors GET /oauth2PermissionGrants."""
+        return self.grants, True
+
+    def service_principal(self, object_id: str) -> dict | None:
+        """One app. Mirrors GET /servicePrincipals/{id}; None like Graph's 404."""
+        return self.service_principals.get(object_id)
 
     def conditional_access_policies(self) -> tuple[list[dict], bool]:
         """Every Conditional Access policy. Mirrors GET /identity/conditionalAccess/policies."""
