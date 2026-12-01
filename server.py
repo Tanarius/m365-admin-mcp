@@ -1,4 +1,4 @@
-"""The MCP server: four read-only Microsoft 365 admin tools for Claude.
+"""The MCP server: read-only Microsoft 365 admin and security tools for Claude.
 
 PowerShell comparison: this file is the module, and each @mcp.tool() function
 is one cmdlet. Claude reads the docstrings (like Get-Help text) to decide

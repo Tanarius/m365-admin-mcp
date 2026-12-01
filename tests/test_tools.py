@@ -1,4 +1,4 @@
-"""Tests for the four tools and the guardrails, all against the mock backend.
+"""Tests for every tool and the guardrails, all against the mock backend.
 
 Run with: uv run pytest
 """

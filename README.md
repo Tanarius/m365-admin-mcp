@@ -2,7 +2,7 @@
 
 [![tests](https://github.com/Tanarius/m365-admin-mcp/actions/workflows/tests.yml/badge.svg)](https://github.com/Tanarius/m365-admin-mcp/actions/workflows/tests.yml)
 
-An MCP server that lets Claude answer Microsoft 365 and Entra ID admin questions through Microsoft Graph.
+An MCP server that lets Claude answer Microsoft 365 and Entra ID admin and security questions through Microsoft Graph.
 
 It gives an AI assistant read-only access to admin data, with limits on what it can see and a log of everything it asks.
 
@@ -14,16 +14,61 @@ Video (2 minutes): coming soon.
 
 ## What it does
 
-Four tools. All of them only read data.
+Ten tools. All of them only read data.
 
-| Tool | Example question | Graph call | Needs Entra ID P1 |
+### Admin basics
+
+| Tool | Example question | Graph call | License needed |
 | --- | --- | --- | --- |
-| `get_user(upn)` | "Tell me about jane@contoso.com" | `GET /users/{upn}`, `/memberOf`, `/licenseDetails` | No |
-| `license_summary()` | "How many E3 licenses are left?" | `GET /subscribedSkus` | No |
-| `list_users_without_mfa()` | "Who isn't set up for MFA?" | `GET /reports/authenticationMethods/userRegistrationDetails` | Yes |
-| `find_inactive_users(days=90)` | "Who hasn't signed in for 90 days?" | `GET /users?$filter=signInActivity/lastSignInDateTime le {date}` | Yes |
+| `get_user(upn)` | "Tell me about jane@contoso.com" | `GET /users/{upn}`, `/memberOf`, `/licenseDetails` | None |
+| `license_summary()` | "How many E3 licenses are left?" | `GET /subscribedSkus` | None |
+| `list_users_without_mfa()` | "Who isn't set up for MFA?" | `GET /reports/authenticationMethods/userRegistrationDetails` | Entra ID P1 |
+| `find_inactive_users(days=90)` | "Who hasn't signed in for 90 days?" | `GET /users?$filter=signInActivity/lastSignInDateTime le {date}` | Entra ID P1 |
+
+### Security review
+
+| Tool | Example question | Graph call | License needed |
+| --- | --- | --- | --- |
+| `tenant_health_report()` | "Give me a security overview of this tenant." | Runs the seven checks below | Per check |
+| `list_external_forwarding_rules()` | "Is anyone forwarding company mail outside the company?" | `GET /users/{id}/mailFolders/inbox/messageRules` for each enabled user | Exchange Online |
+| `list_privileged_users()` | "Who are our admins, and do they all have MFA?" | `GET /directoryRoles`, `/directoryRoles/{id}/members`, the MFA registration report | Entra ID P1 for MFA status |
+| `find_licensed_disabled_users()` | "Are we paying for licenses on disabled accounts?" | `GET /users?$filter=accountEnabled eq false` | None |
+| `conditional_access_summary()` | "Is MFA enforced for everyone? Is legacy sign-in blocked?" | `GET /identity/conditionalAccess/policies`, `/policies/identitySecurityDefaultsEnforcementPolicy` | Entra ID P1 |
+| `list_risky_app_consents()` | "Has anyone given a third-party app access to our mail?" | `GET /oauth2PermissionGrants`, `/servicePrincipals/{id}` | None |
 
 Each tool is marked read-only and non-destructive in its MCP annotations, so the client knows it can't change anything.
+
+`tenant_health_report` returns counts and one sentence per check, never names. Each row names the tool to ask next for the details. If a check can't run, for example because the tenant has no Entra ID P1, that check is marked `unavailable` and the rest still run.
+
+## Example conversation
+
+From mock mode. The tool output is shortened here.
+
+> **You:** Give me a security overview of this tenant.
+
+Claude calls `tenant_health_report`, which returns one row per check:
+
+| Check | Status | Finding |
+| --- | --- | --- |
+| Users without MFA | warning | 3 users have no MFA registered. |
+| Admin accounts | warning | 1 admin has no MFA registered. |
+| External mail forwarding | warning | 2 mailboxes forward mail outside the company. 1 mailbox has only a disabled external forwarding rule. |
+| Risky app consents | warning | 3 third-party apps can access mail, files, contacts or the directory; 2 from unverified publishers. |
+| Conditional Access | warning | Legacy authentication is not blocked (the blocking policy is report-only). |
+| Inactive users (90 days) | warning | 3 users have not signed in for 90 days or more. |
+| Licenses on disabled accounts | warning | 2 disabled accounts still hold 3 licenses. |
+
+> **You:** Who is forwarding mail outside the company?
+
+The forwarding row names `list_external_forwarding_rules` as its details tool, so Claude calls it:
+
+| User | Rule | Enabled | Action | External recipients |
+| --- | --- | --- | --- | --- |
+| ben.carter@contoso.com | Send to personal | yes | forwardTo | ben.carter.home@gmail.com |
+| grace.kim@contoso.com | Copy to manager and archive | yes | forwardAsAttachmentTo | grace.archive@outlook.com |
+| elena.rossi@contoso.com | Old consultant copy | no | redirectTo | elena@Fabrikam.com |
+
+Grace's rule also copies a colleague. Only the outside address is listed. A rule that forwards only inside the company is not listed at all.
 
 ## How it works
 
@@ -37,33 +82,49 @@ flowchart LR
 
 1. Claude picks a tool based on its description and sends the call to the server.
 2. The server checks the inputs, then asks a backend for the data.
-3. In graph mode, the backend signs in as an Entra app registration and checks the token came from the right tenant.
+3. In graph mode, the backend signs in as an Entra app registration and checks the token: right tenant, and no permission outside the read-only list.
 4. The guardrails trim the fields, cap the rows, and write one line to the audit log.
 5. Claude gets a short JSON answer and replies in plain English.
 
-`MODE` in `.env` picks the backend. Mock mode reads a fake 10-user tenant, so you can run everything without a Microsoft account.
+`MODE` in `.env` picks the backend. Mock mode reads a fake tenant, so you can run everything without a Microsoft account. On startup the server writes one line to stderr saying which mode it is in.
 
 ## Guardrails
 
 | Guardrail | What it does |
 | --- | --- |
-| Read-only permissions | The app registration only has `.Read.All` permissions, and the code only sends GET requests. Microsoft refuses a write even if one were attempted. |
+| Read-only permissions | The app registration only has read permissions, and the code only sends GET requests. Microsoft refuses a write even if one were attempted. |
+| Write-permission guard | The server reads the permissions in its access token before every request. If any permission is not on the read-only list in `config.ALLOWED_ROLES`, it refuses to run. This catches someone adding a write permission to the app registration later. |
 | Tenant lock | The server reads the tenant ID from the access token and won't start if it doesn't match `TENANT_ID` in `.env`. |
 | Result cap | Each tool returns 25 rows at most and says when the list was cut. |
-| Field trimming | Tools return a fixed set of fields. No phone numbers or addresses. |
-| Audit log | Each tool call adds a line to `audit.log`: time, tool, inputs, row count, success or error. It logs counts, not user data. |
+| Scan limit | Tools that check a whole collection read at most 500 objects from it, and say when the answer may be partial. |
+| Field trimming | Tools return a fixed set of fields. No phone numbers, addresses, rule conditions or IDs. |
+| Honest gaps | Microsoft's MFA report can lag behind the directory. When it is missing users, the MFA tools say the answer is incomplete instead of reporting zero. |
+| Audit log | Each tool call adds a line to `audit.log`: time, tool, inputs, row count, success or error. It logs counts, not user data. The health report is one line. |
 | Secrets out of code | The client secret is kept in `.env`, which is in `.gitignore`. |
 
 ## Permissions
 
-All four are Microsoft Graph application permissions. All are read-only.
+All ten are Microsoft Graph application permissions. All are read-only. This table is also the server's allowed list: any other permission stops it from starting.
 
 | Permission | Used by | Why |
 | --- | --- | --- |
-| `User.Read.All` | `get_user`, `find_inactive_users` | Read user profiles and license details |
+| `User.Read.All` | `get_user`, `find_inactive_users`, forwarding, licensed disabled users, MFA report check | Read user profiles and licenses |
 | `GroupMember.Read.All` | `get_user` | Read the groups a user belongs to |
-| `Organization.Read.All` | `license_summary` | Read the tenant's license SKUs |
-| `AuditLog.Read.All` | `list_users_without_mfa`, `find_inactive_users` | Read MFA registration and sign-in activity |
+| `AuditLog.Read.All` | `list_users_without_mfa`, `find_inactive_users`, `list_privileged_users` | Read MFA registration and sign-in activity |
+| `Organization.Read.All` | `license_summary`, forwarding, licensed disabled users | Read license SKUs and verified domains |
+| `MailboxSettings.Read` | `list_external_forwarding_rules` | Read inbox rules |
+| `RoleManagement.Read.Directory` | `list_privileged_users` | Read admin roles and their members |
+| `Policy.Read.All` | `conditional_access_summary` | Read Conditional Access and security defaults |
+| `DelegatedPermissionGrant.Read.All` | `list_risky_app_consents` | Read which apps users and admins consented to |
+| `Application.Read.All` | `list_risky_app_consents` | Read each app's name, owner and publisher |
+| `DeviceManagementManagedDevices.Read.All` | the planned device tool | Read Intune devices |
+
+## Licensing
+
+- **Entra ID P1** is needed for MFA registration data, sign-in activity, and Conditional Access. Without it, those tools and checks say so in plain English.
+- **Exchange Online** mailboxes are needed for the forwarding check. Users without a mailbox are skipped.
+- **Intune** will be needed for the planned device tool.
+- A Microsoft 365 Business Premium trial includes all three.
 
 ## Quickstart in mock mode
 
@@ -99,23 +160,25 @@ To use it from Claude Desktop, add this to `claude_desktop_config.json` (Setting
 
 If Claude Desktop can't find `uv`, use the full path to `uv.exe` as the `command`.
 
+The `MODE` in this config wins over `.env`. To use a real tenant from Claude Desktop, change it to `"graph"` here too.
+
 For Claude Code:
 
 ```bash
 claude mcp add m365-admin -e MODE=mock -- uv --directory /path/to/m365-admin-mcp run server.py
 ```
 
-Then ask Claude "Who isn't set up for MFA?"
+Then ask Claude "Give me a security overview of this tenant."
 
 ## Connecting to a real test tenant
 
-Use a test tenant you own, never a production or client tenant. Two tools need Entra ID P1. A Microsoft 365 Business Premium trial includes it.
+Use a test tenant you own, never a production or client tenant. Several tools need Entra ID P1. A Microsoft 365 Business Premium trial includes it.
 
 1. In the [Entra admin center](https://entra.microsoft.com), go to App registrations and create a new registration. Single tenant, no redirect URI.
-2. Under API permissions, add the four Microsoft Graph application permissions listed above. Use application permissions, not delegated.
+2. Under API permissions, add the ten Microsoft Graph application permissions listed above. Use application permissions, not delegated. Remove the default delegated `User.Read`.
 3. Grant admin consent. This needs a Global Administrator.
 4. Under Certificates and secrets, create a client secret. Copy the value now. It is only shown once.
-5. Fill in `.env`:
+5. Fill in `.env` (the file named exactly `.env`, not `.env.example`):
 
    ```
    MODE=graph
@@ -126,7 +189,7 @@ Use a test tenant you own, never a production or client tenant. Two tools need E
 
    `TENANT_ID` must be the GUID, not the domain name. Both IDs are on the app's Overview page.
 
-6. Check that it starts: `uv run python server.py`. No output means it signed in and is waiting for a client. Press Ctrl+C to stop it. A bad `.env` or a tenant mismatch prints an error and exits.
+6. Check that it starts: `uv run python server.py`. It prints one line saying it signed in and passed the tenant lock and permission check, then waits for a client. Press Ctrl+C to stop it. A bad `.env`, a tenant mismatch, or a write permission prints the reason and exits.
 
 ## Running tests
 
@@ -134,36 +197,39 @@ Use a test tenant you own, never a production or client tenant. Two tools need E
 uv run pytest
 ```
 
-There are 26 tests. They cover all four tools in mock mode, the row cap, field trimming, the audit log, the tool annotations, and the Graph backend against simulated Graph responses (tenant lock, 403, the P1 license error, paging, 404). They need no Microsoft account. GitHub Actions runs them on every push.
+There are 84 tests. They cover every tool in mock mode, the row cap, scan limit, field trimming, the audit log, the tool annotations, and the Graph backend against simulated Graph responses: tenant lock, the write-permission guard, 403, the P1 license error, 429 retry, paging, 404, and an MFA report that hasn't filled in yet. They need no Microsoft account. GitHub Actions runs them on every push.
 
 ## Known limitations
 
+- `list_external_forwarding_rules` sees inbox rules only. Mailbox-level forwarding (`Set-Mailbox -ForwardingSmtpAddress`) is not visible through Microsoft Graph and needs Exchange Online PowerShell. It also checks mailboxes one at a time, which is slow in a large tenant.
+- `list_privileged_users` shows active role assignments only. Roles someone is only eligible for through Privileged Identity Management are not shown. When a group holds a role, the group is listed, not its members.
+- `list_risky_app_consents` checks delegated permissions only. Application permissions granted to apps are not checked yet.
+- Microsoft's MFA registration report can take a day or more to fill in for a new tenant. The MFA tools say so when it is incomplete.
 - `find_inactive_users` doesn't list users who have never signed in. Graph has no sign-in date for them to filter on.
 - A stolen client secret bypasses this server's guardrails. Someone with the secret can call Graph directly, so the tenant lock, row cap, trimming, and audit log don't apply. Only the read-only permissions in Entra limit what they can do. If a secret leaks, delete it in Entra right away.
-- Two tools need Entra ID P1. Without it, Graph refuses the request and the tool says so.
-- Graph throttling (429) returns an error instead of retrying.
+- Graph throttling (429) is retried once, after the wait Graph asks for (30 seconds at most). A second 429 returns an error.
 
 ## Roadmap
 
-Left out of v1 on purpose. Details in [NEXT.md](NEXT.md).
+Details in [NEXT.md](NEXT.md).
 
-- Refuse to start if the app registration has any write permission
+- `find_device_risks`: Intune devices that are stale or out of compliance, added to the health report
+- Mailbox-level forwarding through Exchange Online
+- Roles assigned through Privileged Identity Management
+- Application permissions granted to apps
 - Use a certificate instead of a client secret
-- Rotate the audit log
 - A password reset tool with a human approval step, in its own app registration
-- Options to include never-signed-in users and skip disabled accounts
-- Friendly license names, such as "Microsoft 365 E3" next to `SPE_E3`
-- Retry on 429 using the `Retry-After` time
 
 ## Project layout
 
 | Path | What it is |
 | --- | --- |
-| `server.py` | The MCP server and the four tools |
-| `guardrails.py` | Field trimming, row cap, audit log |
+| `server.py` | The MCP server, the ten tools, and the health report checks |
+| `guardrails.py` | Field trimming, row cap, scan notes, audit log |
 | `mock_backend.py` | Fake tenant, read from `mock_users.json` |
 | `graph_backend.py` | Real tenant, through Microsoft Graph |
-| `config.py` | Settings from `.env` |
+| `errors.py` | The plain-English Graph error type |
+| `config.py` | Settings from `.env`, the allowed permissions, and the risky-scope list |
 | `tests/` | pytest tests |
 
 Built on the official [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk), version 2.

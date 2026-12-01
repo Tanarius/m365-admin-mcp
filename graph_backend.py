@@ -1,6 +1,6 @@
 """The real Microsoft 365 tenant, used when MODE=graph.
 
-This backend answers the same four questions as mock_backend.py, but by
+This backend answers the same questions as mock_backend.py, but by
 calling Microsoft Graph. PowerShell comparison: __init__ is Connect-MgGraph
 (sign in as the app registration), and each method below is one
 Invoke-MgGraphRequest -Method GET. There is no POST, PATCH or DELETE anywhere

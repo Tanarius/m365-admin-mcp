@@ -13,7 +13,7 @@ import config
 
 
 class MockBackend:
-    """Answers the same four questions the Graph backend will, from a JSON file."""
+    """Answers the same questions as the Graph backend, from a JSON file."""
 
     def __init__(self, now: datetime | None = None):
         """Load the fake tenant. `now` lets tests freeze the clock."""
