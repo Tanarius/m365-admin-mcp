@@ -31,7 +31,7 @@ Eleven tools. All of them only read data.
 
 | Tool | Example question | Graph call | License needed |
 | --- | --- | --- | --- |
-| `tenant_health_report()` | "Give me a security overview of this tenant." | Runs eight checks, using the tools in this table plus the MFA and inactive-user checks | Per check |
+| `tenant_health_report()` | "Give me a security overview of this tenant." | Runs eight checks, using the other tools in this table plus the MFA and inactive-user checks | Per check |
 | `list_external_forwarding_rules()` | "Is anyone forwarding company mail outside the company?" | `GET /users/{id}/mailFolders/inbox/messageRules` for each enabled user | Exchange Online |
 | `list_privileged_users()` | "Who are our admins, and do they all have MFA?" | `GET /directoryRoles`, `/directoryRoles/{id}/members`, the MFA registration report | Entra ID P1 for MFA status |
 | `find_licensed_disabled_users()` | "Are we paying for licenses on disabled accounts?" | `GET /users?$filter=accountEnabled eq false` | None |
@@ -215,7 +215,7 @@ I set up a Microsoft 365 Business Premium trial tenant as a test lab. I planted 
 | `conditional_access_summary` | An MFA policy that's on, and a legacy-auth block left in report-only | MFA required for everyone; legacy auth reported as not blocked because the policy is report-only |
 | `list_risky_app_consents` | A test app with org-wide `Mail.ReadWrite` from an unverified publisher. Control: a Microsoft app's grant. | Flagged the test app only |
 | `license_summary`, `get_user` | | Matched the tenant |
-| `tenant_health_report` | All of the above | Every check matched, and the whole report was one audit log line |
+| `tenant_health_report` | All of the above | Every check that could run matched what was planted. The MFA and device checks said why they couldn't tell yet. The whole report was one audit log line. |
 
 Not verified live yet:
 
@@ -243,6 +243,7 @@ What live testing changed:
 
 Details in [NEXT.md](NEXT.md).
 
+- Count accounts that have never signed in as part of the health report
 - Mailbox-level forwarding through Exchange Online
 - Roles assigned through Privileged Identity Management
 - Application permissions granted to apps
