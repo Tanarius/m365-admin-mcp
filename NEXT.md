@@ -10,6 +10,7 @@ Ideas left out on purpose. Everything here stays read-only unless it says otherw
 - **Group members in admin roles.** When a group holds a role, list the people in it.
 - **Password reset, with human approval.** The first write tool. It needs its own app registration with one narrow write permission, an approval step before anything runs, and an audit line recording who approved.
 - **Option to include users who have never signed in** in `find_inactive_users`.
+- **Count never-signed-in accounts in the health report.** The inactive-users check only counts accounts with an old sign-in date. On the test tenant it said "ok" while a Global Admin had never signed in at all. Add those accounts to the check, so an unused admin account shows up as a warning.
 - **Option to skip disabled accounts** in the MFA and inactive lists.
 - **Friendly license names** (show "Microsoft 365 E3" beside `SPE_E3`).
 
