@@ -64,20 +64,27 @@ def _users_without_mfa_rows(backend) -> list[dict]:
     return [trim(row, MFA_FIELDS) for row in backend.users_without_mfa()]
 
 
-def _mfa_report_gap(backend) -> tuple[int | None, int, bool]:
-    """How many enabled users Microsoft's MFA registration report doesn't list.
+def _mfa_report_gap(backend) -> tuple[list[dict] | None, int, bool]:
+    """The enabled users Microsoft's MFA registration report doesn't list.
 
-    Returns (missing, enabled_count, complete). An empty or partial report must
-    never read as "everyone has MFA", so the MFA tools use this to say their
-    answer is incomplete. If either list hit MAX_SCAN, the comparison would
-    miscount, so missing is None and complete is False.
+    Returns (missing_users, enabled_count, complete). Each missing user is
+    {userPrincipalName, displayName, isMfaRegistered: None}: None means
+    unknown, the same as list_privileged_users. An empty or partial report must
+    never read as "everyone has MFA", so the MFA tools list these users as
+    unknown. If either list hit MAX_SCAN, the comparison would miscount, so
+    missing_users is None and complete is False.
     """
     users, users_complete = backend.enabled_users()
     report, report_complete = backend.registration_details()
     if not (users_complete and report_complete):
         return None, len(users), False
     reported = {row["id"] for row in report}
-    missing = sum(1 for user in users if user["id"] not in reported)
+    missing = [
+        {"userPrincipalName": user["userPrincipalName"], "displayName": user["displayName"],
+         "isMfaRegistered": None}
+        for user in users
+        if user["id"] not in reported
+    ]
     return missing, len(users), True
 
 
@@ -389,14 +396,15 @@ def _plural(count: int, word: str, plural: str | None = None) -> str:
 
 def _check_mfa(backend) -> dict:
     missing_mfa = len(_users_without_mfa_rows(backend))
-    unknown, _, complete = _mfa_report_gap(backend)
+    missing_users, _, complete = _mfa_report_gap(backend)
+    unknown = len(missing_users or [])
     sentences = []
     if missing_mfa:
         sentences.append(f"{_plural(missing_mfa, 'user')} {'has' if missing_mfa == 1 else 'have'} no MFA registered.")
     if unknown:
         sentences.append(f"MFA status is unknown for {_plural(unknown, 'user')}: Microsoft's report is incomplete.")
     finding = " ".join(sentences) or "Every user has MFA registered."
-    return {"status": "warning" if sentences else "ok", "count": missing_mfa + (unknown or 0),
+    return {"status": "warning" if sentences else "ok", "count": missing_mfa + unknown,
             "finding": finding, "detailsTool": "list_users_without_mfa", "complete": complete}
 
 
@@ -567,22 +575,29 @@ def list_users_without_mfa() -> dict:
     result says if there are more.
 
     The list comes from Microsoft's MFA registration report, which can lag
-    behind the directory (in a new tenant, by a day or more). reportIncomplete
-    is true when the report is missing some enabled users; then an empty or
-    short list does NOT mean everyone has MFA, and the note says how many users
-    are unknown. Read-only. On a real tenant this needs an Entra ID P1 license.
+    behind the directory (in a new tenant, by a day or more). Enabled users the
+    report doesn't list are returned separately in unknownUsers (count in
+    unknownCount, isMfaRegistered null), never counted as having MFA. When any
+    are missing, reportIncomplete is true and an empty or short results list
+    does NOT mean everyone has MFA. Read-only. On a real tenant this needs an
+    Entra ID P1 license.
     """
     backend = get_backend()
     result = cap_rows(_users_without_mfa_rows(backend))
-    missing, enabled_count, complete = _mfa_report_gap(backend)
-    result["reportIncomplete"] = bool(missing)
-    if missing:
+    missing_users, enabled_count, complete = _mfa_report_gap(backend)
+    missing_users = missing_users or []
+    result["reportIncomplete"] = bool(missing_users)
+    result["unknownCount"] = len(missing_users)
+    result["unknownUsers"] = missing_users[: config.MAX_ROWS]
+    if missing_users:
         add_note(
             result,
-            f"Microsoft's MFA registration report is missing {missing} of {enabled_count} enabled users, "
-            "so this list is incomplete: those users may also have no MFA. In a new tenant the report "
-            "can take a day or more to fill in.",
+            f"Microsoft's MFA registration report is missing {len(missing_users)} of {enabled_count} "
+            "enabled users; results are incomplete. Those users are listed in unknownUsers: they may "
+            "have no MFA. In a new tenant the report can take a day or more to fill in.",
         )
+        if len(missing_users) > config.MAX_ROWS:
+            add_note(result, f"unknownUsers shows the first {config.MAX_ROWS} of {len(missing_users)}.")
     return mark_scan(result, complete)
 
 

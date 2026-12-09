@@ -102,7 +102,7 @@ flowchart LR
 | Result cap | Each tool returns 25 rows at most and says when the list was cut. |
 | Scan limit | Tools that check a whole collection read at most 500 objects from it, and say when the answer may be partial. |
 | Field trimming | Tools return a fixed set of fields. No phone numbers, addresses, rule conditions or IDs. |
-| Honest gaps | Microsoft's MFA report can lag behind the directory. When it is missing users, the MFA tools say the answer is incomplete instead of reporting zero. |
+| Honest gaps | Microsoft's MFA report can lag behind the directory. When it is missing users, the MFA tools say the answer is incomplete instead of reporting zero, and list those users as unknown. |
 | Audit log | Each tool call adds a line to `audit.log`: time, mode (mock or graph), tool, inputs, row count, success or error. A result built on incomplete data, such as an MFA report that hasn't filled in, is marked `reportIncomplete`. It logs counts, not user data. The health report is one line. |
 | Secrets out of code | The client secret is kept in `.env`, which is in `.gitignore`. |
 
@@ -201,7 +201,7 @@ Use a test tenant you own, never a production or client tenant. Several tools ne
 uv run pytest
 ```
 
-There are 97 tests. They cover every tool in mock mode, the row cap, scan limit, field trimming, the audit log, the tool annotations, and the Graph backend against simulated Graph responses: tenant lock, the write-permission guard, 403, the P1 license error, 429 retry, paging, 404, a tenant where Intune isn't set up yet, and an MFA report that hasn't filled in yet. They need no Microsoft account. GitHub Actions runs them on every push.
+There are 99 tests. They cover every tool in mock mode, the row cap, scan limit, field trimming, the audit log, the tool annotations, and the Graph backend against simulated Graph responses: tenant lock, the write-permission guard, 403, the P1 license error, 429 retry, paging, 404, a tenant where Intune isn't set up yet, and an MFA report that hasn't filled in yet. They need no Microsoft account. GitHub Actions runs them on every push.
 
 ## Tested against a live tenant
 
@@ -225,7 +225,7 @@ Not verified live yet:
 
 What live testing changed:
 
-- **The MFA tool returned `count: 0` when Microsoft's report was empty.** That looks like "everyone has MFA" when the real answer is "unknown", which is the worst way for a security check to fail. It now compares the report with the directory and returns `reportIncomplete: true` with a note.
+- **The MFA tool returned `count: 0` when Microsoft's report was empty.** That looks like "everyone has MFA" when the real answer is "unknown", which is the worst way for a security check to fail. It now compares the report with the directory. Users the report is missing come back in `unknownUsers` with `isMfaRegistered: null`, next to `reportIncomplete: true` and a note. They are never counted as having MFA.
 - **The device tool said the tenant wasn't licensed for Intune when it was.** It now reports that Intune isn't set up yet.
 - **The audit log didn't show whether a call ran against the mock or the real tenant.** Every line now records the mode, and incomplete results are marked.
 

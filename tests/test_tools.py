@@ -104,6 +104,7 @@ def test_find_inactive_users_rejects_bad_days():
 def test_mfa_report_complete_says_so():
     result = server.list_users_without_mfa()
     assert result["reportIncomplete"] is False
+    assert result["unknownCount"] == 0 and result["unknownUsers"] == []
     assert "note" not in result and result["scanComplete"] is True
 
 
@@ -112,17 +113,46 @@ def test_empty_mfa_report_is_not_reported_as_everyone_has_mfa(monkeypatch):
     monkeypatch.setattr(server._backend, "users_without_mfa", lambda: [])
     monkeypatch.setattr(server._backend, "registration_details", lambda: ([], True))
     result = server.list_users_without_mfa()
+    enabled, _ = server._backend.enabled_users()
+    # count stays 0 (no one confirmed without MFA), but it never stands alone:
+    # every enabled user comes back as unknown.
     assert result["count"] == 0
     assert result["reportIncomplete"] is True
-    assert "missing 9 of 9 enabled users" in result["note"]
+    assert result["unknownCount"] == len(enabled) == 9
+    assert {row["userPrincipalName"] for row in result["unknownUsers"]} == {
+        user["userPrincipalName"] for user in enabled}
+    assert all(row["isMfaRegistered"] is None for row in result["unknownUsers"])
+    assert "missing 9 of 9 enabled users; results are incomplete" in result["note"]
 
 
-def test_partly_filled_mfa_report_counts_the_missing_users(monkeypatch):
+def test_partly_filled_mfa_report_lists_only_the_missing_users(monkeypatch):
     full_report, _ = server._backend.registration_details()
     monkeypatch.setattr(server._backend, "registration_details", lambda: (full_report[:3], True))
     result = server.list_users_without_mfa()
+    reported = {row["userPrincipalName"] for row in full_report[:3]}
     assert result["reportIncomplete"] is True
+    assert result["unknownCount"] == 6
+    assert not reported & {row["userPrincipalName"] for row in result["unknownUsers"]}
     assert "missing 6 of 9" in result["note"]
+
+
+def test_mfa_unknown_users_skip_disabled_accounts_and_keep_no_mailbox_users(monkeypatch):
+    # Disabled users (frank, liam, mia) are never unknown. A user with no
+    # mailbox (jamal) is still an enabled account, so it is still checked.
+    monkeypatch.setattr(server._backend, "registration_details", lambda: ([], True))
+    upns = {row["userPrincipalName"] for row in server.list_users_without_mfa()["unknownUsers"]}
+    disabled = {user["userPrincipalName"] for user in server._backend.users if not user["accountEnabled"]}
+    assert disabled and not upns & disabled
+    assert any(upn.startswith("jamal") for upn in upns)
+
+
+def test_mfa_unknown_users_are_capped(monkeypatch):
+    many = [{"id": f"u{i}", "userPrincipalName": f"u{i}@contoso.com", "displayName": f"U{i}"} for i in range(30)]
+    monkeypatch.setattr(server._backend, "enabled_users", lambda: (many, True))
+    monkeypatch.setattr(server._backend, "registration_details", lambda: ([], True))
+    result = server.list_users_without_mfa()
+    assert result["unknownCount"] == 30 and len(result["unknownUsers"]) == 25
+    assert "first 25 of 30" in result["note"]
 
 
 def test_privileged_users_notes_unknown_mfa_status(monkeypatch):
