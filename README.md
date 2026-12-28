@@ -12,7 +12,16 @@ At an MSP I check MFA gaps and stale accounts across many tenants. I wanted to s
 
 ## Demo
 
-Screenshot: <img width="829" height="1261" alt="MCP Screenshot" src="https://github.com/user-attachments/assets/8c6de63f-7c19-4a7c-bcc3-0580aa2daecd" />
+Claude Desktop connected to the server, running against my test tenant (sped up, about 30 seconds). Two questions: which admins have no MFA, then a full tenant health report. Every finding in the report was planted on purpose, see [Tested against a live tenant](#tested-against-a-live-tenant).
+
+![Claude Desktop asking which admins lack MFA, then running a tenant health report](docs/demo.gif)
+
+<details>
+<summary>Earlier screenshot</summary>
+
+<img width="829" height="1261" alt="MCP Screenshot" src="https://github.com/user-attachments/assets/8c6de63f-7c19-4a7c-bcc3-0580aa2daecd" />
+
+</details>
 
 ## What it does
 
