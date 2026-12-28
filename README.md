@@ -210,22 +210,24 @@ I set up a Microsoft 365 Business Premium trial tenant as a test lab. I planted 
 | Tool | What was planted | Result |
 | --- | --- | --- |
 | `list_external_forwarding_rules` | One user forwarding all mail to a personal address. Control: another user forwarding to an internal address. | Flagged the external rule only |
-| `list_privileged_users` | Three Global Admins, one of them with no MFA, and an Exchange Admin | All four admins listed, `globalAdminCount: 3` |
+| `list_privileged_users` | Three Global Admins and an Exchange Admin. Carol, one of the Global Admins, was set up with no MFA. | All four admins listed, `globalAdminCount: 3`. Once Microsoft's MFA report filled in, the three test admins showed `isMfaRegistered: false` and my own admin account showed `true`. |
+| `list_users_without_mfa` | Carol, a Global Admin who never registered MFA. Control: my own admin account, which has MFA. | `reportIncomplete: false`, no unknown users. Five accounts listed with no MFA method, Carol included. My account was not listed. The other four are test accounts that never registered a method, including the breakglass account. |
 | `find_licensed_disabled_users` | One account blocked from sign-in that still holds a license | Found it, 1 license |
 | `conditional_access_summary` | An MFA policy that's on, and a legacy-auth block left in report-only | MFA required for everyone; legacy auth reported as not blocked because the policy is report-only |
 | `list_risky_app_consents` | A test app with org-wide `Mail.ReadWrite` from an unverified publisher. Control: a Microsoft app's grant. | Flagged the test app only |
 | `license_summary`, `get_user` | | Matched the tenant |
 | `tenant_health_report` | All of the above | Every check that could run matched what was planted. The MFA and device checks said why they couldn't tell yet. The whole report was one audit log line. |
 
+The breakglass account shows up without MFA because it has no method registered in this lab. In a real tenant it should have a phishing-resistant method, such as a FIDO2 key kept offline, and stay excluded from Conditional Access.
+
 Not verified live yet:
 
-- **MFA status** (`list_users_without_mfa`, and the MFA column in `list_privileged_users`). Microsoft's MFA registration report hadn't filled in for the new tenant, so both tools correctly reported the results as incomplete instead of guessing.
 - **`find_device_risks`.** Intune hadn't finished setting up in the trial tenant. It's tested in mock mode and against simulated Graph responses only.
 - **`find_inactive_users`.** Nobody in a new tenant has been inactive for 90 days.
 
 What live testing changed:
 
-- **The MFA tool returned `count: 0` when Microsoft's report was empty.** That looks like "everyone has MFA" when the real answer is "unknown", which is the worst way for a security check to fail. It now compares the report with the directory. Users the report is missing come back in `unknownUsers` with `isMfaRegistered: null`, next to `reportIncomplete: true` and a note. They are never counted as having MFA.
+- **The MFA tool returned `count: 0` when Microsoft's report was empty.** That looks like "everyone has MFA" when the real answer is "unknown", which is the worst way for a security check to fail. It now compares the report with the directory. Users the report is missing come back in `unknownUsers` with `isMfaRegistered: null`, next to `reportIncomplete: true` and a note. They are never counted as having MFA. When I reran both MFA tools on December 27, 2026, the report had filled in: `reportIncomplete` was false, nobody was unknown, and Carol came back without MFA, as planted.
 - **The device tool said the tenant wasn't licensed for Intune when it was.** It now reports that Intune isn't set up yet.
 - **The audit log didn't show whether a call ran against the mock or the real tenant.** Every line now records the mode, and incomplete results are marked.
 
