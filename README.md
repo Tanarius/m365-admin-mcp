@@ -106,6 +106,25 @@ flowchart LR
 | Audit log | Each tool call adds a line to `audit.log`: time, mode (mock or graph), tool, inputs, row count, success or error. A result built on incomplete data, such as an MFA report that hasn't filled in, is marked `reportIncomplete`. It logs counts, not user data. The health report is one line. |
 | Secrets out of code | The client secret is kept in `.env`, which is in `.gitignore`. |
 
+## Threat model
+
+The guardrails above are the controls. This is what they protect, and from whom.
+
+**What needs protecting:** tenant data the server reads through Graph (users, admins, MFA status, mail rules, app consents), and the client secret in `.env`.
+
+| Risk | How it's limited |
+| --- | --- |
+| A prompt-injected AI client asks for something harmful, for example to change a user or delete a rule | There is no tool that writes. The Graph code only sends GET requests, and the app has read-only permissions, so Microsoft would refuse a write anyway. |
+| The app registration later gets a write permission by mistake | The permission check reads the token before every request and stops on any permission not in `config.ALLOWED_ROLES`. |
+| The server points at the wrong tenant, such as a client's tenant instead of the lab | The tenant lock compares the token's tenant with `TENANT_ID` and refuses to run on a mismatch. |
+| A question pulls more data into the AI chat than it needs | Results are capped at 25 rows, scans at 500 objects, and each tool returns a fixed set of fields with no phone numbers, addresses or IDs. |
+| Nobody can tell afterwards what was asked | Every call is a line in `audit.log`, with counts instead of user data. |
+
+**What it does not protect against:**
+
+- A stolen client secret. Someone with it can call Graph directly and skip every check here. Only the read-only permissions limit them. Delete the secret in Entra right away if it leaks. A certificate instead of a secret is on the roadmap.
+- What the AI client does with the answers. Results land in the chat, and the client's own history and storage are outside this server's control.
+
 ## Permissions
 
 All ten are Microsoft Graph application permissions. All are read-only. This table is also the server's allowed list: any other permission stops it from starting.
