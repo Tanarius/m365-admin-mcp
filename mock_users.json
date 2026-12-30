@@ -308,5 +308,48 @@
      "complianceState": "noncompliant", "lastSyncDaysAgo": 1, "serialNumber": "SN-CARLA-0003", "imei": "35 000000 000000 3"},
     {"id": "dev-4", "deviceName": "LAPTOP-DEV03", "userPrincipalName": "dev.patel@contoso.com", "operatingSystem": "Windows", "osVersion": "10.0.19045.5131",
      "complianceState": "noncompliant", "lastSyncDaysAgo": 120, "serialNumber": "SN-DEV-0004", "imei": null}
+  ],
+  "_signInsComment": "Sign-in log per user, shaped like GET /auditLogs/signIns. hoursAgo becomes a real createdDateTime when the file loads. ipAddress and location are here on purpose: the sign-in tool must not return them.",
+  "signIns": {
+    "ava.nguyen@contoso.com": [
+      {"hoursAgo": 3, "appDisplayName": "Office 365 Exchange Online", "clientAppUsed": "Browser", "conditionalAccessStatus": "success", "isInteractive": true, "ipAddress": "203.0.113.7", "location": {"city": "Austin", "countryOrRegion": "US"}, "status": {"errorCode": 0, "failureReason": "Other.", "additionalDetails": null}}
+    ],
+    "carla.diaz@contoso.com": [
+      {"hoursAgo": 1, "appDisplayName": "Office 365 Exchange Online", "clientAppUsed": "Mobile Apps and Desktop clients", "conditionalAccessStatus": "notApplied", "isInteractive": true, "ipAddress": "203.0.113.7", "location": {"city": "Austin", "countryOrRegion": "US"}, "status": {"errorCode": 50126, "failureReason": "Error validating credentials due to invalid username or password.", "additionalDetails": null}},
+      {"hoursAgo": 2, "appDisplayName": "Office 365 Exchange Online", "clientAppUsed": "Mobile Apps and Desktop clients", "conditionalAccessStatus": "notApplied", "isInteractive": true, "ipAddress": "203.0.113.7", "location": {"city": "Austin", "countryOrRegion": "US"}, "status": {"errorCode": 50126, "failureReason": "Error validating credentials due to invalid username or password.", "additionalDetails": null}},
+      {"hoursAgo": 30, "appDisplayName": "OfficeHome", "clientAppUsed": "Browser", "conditionalAccessStatus": "notApplied", "isInteractive": true, "ipAddress": "203.0.113.7", "location": {"city": "Austin", "countryOrRegion": "US"}, "status": {"errorCode": 0, "failureReason": "Other.", "additionalDetails": null}}
+    ],
+    "elena.rossi@contoso.com": [
+      {"hoursAgo": 2, "appDisplayName": "OfficeHome", "clientAppUsed": "Browser", "conditionalAccessStatus": "success", "isInteractive": true, "ipAddress": "203.0.113.7", "location": {"city": "Austin", "countryOrRegion": "US"}, "status": {"errorCode": 0, "failureReason": "Other.", "additionalDetails": null}},
+      {"hoursAgo": 5, "appDisplayName": "OfficeHome", "clientAppUsed": "Browser", "conditionalAccessStatus": "notApplied", "isInteractive": true, "ipAddress": "203.0.113.7", "location": {"city": "Austin", "countryOrRegion": "US"}, "status": {"errorCode": 50076, "failureReason": "Due to a configuration change made by your administrator, or because you moved to a new location, you must use multi-factor authentication to access the resource.", "additionalDetails": null}},
+      {"hoursAgo": 6, "appDisplayName": "OfficeHome", "clientAppUsed": "Browser", "conditionalAccessStatus": "notApplied", "isInteractive": true, "ipAddress": "203.0.113.7", "location": {"city": "Austin", "countryOrRegion": "US"}, "status": {"errorCode": 50126, "failureReason": "Error validating credentials due to invalid username or password.", "additionalDetails": null}}
+    ],
+    "frank.osei@contoso.com": [
+      {"hoursAgo": 4, "appDisplayName": "OfficeHome", "clientAppUsed": "Browser", "conditionalAccessStatus": "notApplied", "isInteractive": true, "ipAddress": "203.0.113.7", "location": {"city": "Austin", "countryOrRegion": "US"}, "status": {"errorCode": 50057, "failureReason": "The user account is disabled.", "additionalDetails": null}}
+    ],
+    "hassan.ali@contoso.com": [
+      {"hoursAgo": 1, "appDisplayName": "Microsoft Teams", "clientAppUsed": "Browser", "conditionalAccessStatus": "failure", "isInteractive": true, "ipAddress": "203.0.113.7", "location": {"city": "Austin", "countryOrRegion": "US"}, "status": {"errorCode": 53003, "failureReason": "Access has been blocked by Conditional Access policies.", "additionalDetails": null}},
+      {"hoursAgo": 300, "appDisplayName": "OfficeHome", "clientAppUsed": "Browser", "conditionalAccessStatus": "notApplied", "isInteractive": true, "ipAddress": "203.0.113.7", "location": {"city": "Austin", "countryOrRegion": "US"}, "status": {"errorCode": 0, "failureReason": "Other.", "additionalDetails": null}}
+    ]
+  },
+  "_mailboxUsageComment": "The mailbox usage report, shaped like the getMailboxUsageDetail CSV: every value is text. Users missing here are missing from the report. Item Count is here on purpose: the tool must not return it.",
+  "mailboxUsage": [
+    {"User Principal Name": "ava.nguyen@contoso.com", "Display Name": "Ava Nguyen", "Is Deleted": "False", "Item Count": "1200", "Storage Used (Byte)": "24159191040", "Issue Warning Quota (Byte)": "105226698752", "Prohibit Send Quota (Byte)": "106300440576", "Prohibit Send/Receive Quota (Byte)": "107374182400"},
+    {"User Principal Name": "ben.carter@contoso.com", "Display Name": "Ben Carter", "Is Deleted": "False", "Item Count": "1200", "Storage Used (Byte)": "44023414784", "Issue Warning Quota (Byte)": "105226698752", "Prohibit Send Quota (Byte)": "106300440576", "Prohibit Send/Receive Quota (Byte)": "107374182400"},
+    {"User Principal Name": "carla.diaz@contoso.com", "Display Name": "Carla Diaz", "Is Deleted": "False", "Item Count": "1200", "Storage Used (Byte)": "12884901888", "Issue Warning Quota (Byte)": "105226698752", "Prohibit Send Quota (Byte)": "106300440576", "Prohibit Send/Receive Quota (Byte)": "107374182400"},
+    {"User Principal Name": "dev.patel@contoso.com", "Display Name": "Dev Patel", "Is Deleted": "False", "Item Count": "1200", "Storage Used (Byte)": "105656195481", "Issue Warning Quota (Byte)": "105226698752", "Prohibit Send Quota (Byte)": "106300440576", "Prohibit Send/Receive Quota (Byte)": "107374182400"},
+    {"User Principal Name": "elena.rossi@contoso.com", "Display Name": "Elena Rossi", "Is Deleted": "False", "Item Count": "1200", "Storage Used (Byte)": "106622563123", "Issue Warning Quota (Byte)": "105226698752", "Prohibit Send Quota (Byte)": "106300440576", "Prohibit Send/Receive Quota (Byte)": "107374182400"},
+    {"User Principal Name": "frank.osei@contoso.com", "Display Name": "Frank Osei", "Is Deleted": "False", "Item Count": "1200", "Storage Used (Byte)": "3221225472", "Issue Warning Quota (Byte)": "105226698752", "Prohibit Send Quota (Byte)": "106300440576", "Prohibit Send/Receive Quota (Byte)": "107374182400"},
+    {"User Principal Name": "grace.kim@contoso.com", "Display Name": "Grace Kim", "Is Deleted": "False", "Item Count": "1200", "Storage Used (Byte)": "107374182400", "Issue Warning Quota (Byte)": "105226698752", "Prohibit Send Quota (Byte)": "106300440576", "Prohibit Send/Receive Quota (Byte)": "107374182400"},
+    {"User Principal Name": "hassan.ali@contoso.com", "Display Name": "Hassan Ali", "Is Deleted": "False", "Item Count": "1200", "Storage Used (Byte)": "59055800320", "Issue Warning Quota (Byte)": "105226698752", "Prohibit Send Quota (Byte)": "106300440576", "Prohibit Send/Receive Quota (Byte)": "107374182400"},
+    {"User Principal Name": "liam.brooks@contoso.com", "Display Name": "Liam Brooks", "Is Deleted": "False", "Item Count": "1200", "Storage Used (Byte)": "8589934592", "Issue Warning Quota (Byte)": "105226698752", "Prohibit Send Quota (Byte)": "106300440576", "Prohibit Send/Receive Quota (Byte)": "107374182400"}
+  ],
+  "_serviceHealthComment": "Microsoft 365 services, shaped like GET /admin/serviceAnnouncement/healthOverviews?$expand=issues. impactDescription is here on purpose: the tool must not return it.",
+  "serviceHealth": [
+    {"id": "Exchange", "service": "Exchange Online", "status": "serviceOperational", "issues": [
+      {"id": "EX100001", "title": "Some users couldn't search their mail", "classification": "advisory", "isResolved": true, "status": "serviceRestored", "startDateTime": "2026-10-01T08:00:00Z", "impactDescription": "Old issue."}]},
+    {"id": "microsoftteams", "service": "Microsoft Teams", "status": "serviceDegradation", "issues": [
+      {"id": "TM100002", "title": "Users may be unable to join meetings", "classification": "incident", "isResolved": false, "status": "serviceDegradation", "startDateTime": "2026-11-16T09:30:00Z", "impactDescription": "Affected users see an error."}]},
+    {"id": "SharePoint", "service": "SharePoint Online", "status": "serviceOperational", "issues": []}
   ]
 }

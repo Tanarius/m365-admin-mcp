@@ -30,6 +30,9 @@ class MockBackend:
         self.grants = data["oauth2PermissionGrants"]
         self.service_principals = data["servicePrincipals"]
         self.devices = data["managedDevices"]
+        self.sign_ins_by_upn = data["signIns"]
+        self.mailbox_usage_rows = data["mailboxUsage"]
+        self.health = data["serviceHealth"]
 
     def _last_sign_in(self, user: dict) -> str | None:
         """Turn "signed in N days ago" into the ISO date string Graph would send."""
@@ -208,3 +211,34 @@ class MockBackend:
                     }
                 )
         return matches
+
+    def _upn_of(self, user_id: str) -> str | None:
+        return next((user["userPrincipalName"] for user in self.users if user["id"] == user_id), None)
+
+    def recent_sign_ins(self, user_id: str, since: datetime) -> list[dict]:
+        """One user's sign-ins, newest first. Mirrors GET /auditLogs/signIns filtered by userId.
+
+        hoursAgo becomes a real date. ipAddress and location pass through: the tool must drop them.
+        """
+        rows = []
+        for event in self.sign_ins_by_upn.get(self._upn_of(user_id), []):
+            moment = self.now - timedelta(hours=event["hoursAgo"])
+            if moment >= since:
+                row = {key: value for key, value in event.items() if key != "hoursAgo"}
+                rows.append({**row, "createdDateTime": moment.strftime("%Y-%m-%dT%H:%M:%SZ")})
+        return sorted(rows, key=lambda row: row["createdDateTime"], reverse=True)[: config.MAX_ROWS + 1]
+
+    def mailbox_settings(self, user_id: str) -> dict | None:
+        """Mirrors GET /users/{id}/mailboxSettings. None like Graph's 404 for a user with no mailbox."""
+        if self._upn_of(user_id) in self.users_without_mailbox:
+            return None
+        return {"userPurpose": "user", "timeZone": "Central Standard Time"}
+
+    def mailbox_usage(self) -> list[dict]:
+        """Mirrors the getMailboxUsageDetail CSV: every value is text, as in the real file."""
+        report_date = (self.now - timedelta(days=2)).strftime("%Y-%m-%d")
+        return [{**row, "Report Refresh Date": report_date} for row in self.mailbox_usage_rows]
+
+    def service_health(self) -> tuple[list[dict], bool]:
+        """Mirrors GET /admin/serviceAnnouncement/healthOverviews?$expand=issues."""
+        return self.health, True

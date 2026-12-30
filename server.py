@@ -5,7 +5,8 @@ is one cmdlet. Claude reads the docstrings (like Get-Help text) to decide
 which tool answers the question it was asked.
 """
 
-from datetime import datetime, timedelta, timezone
+import re
+from datetime import date, datetime, timedelta, timezone
 
 # MCPServer is the class that turns plain Python functions into MCP tools.
 # (In version 1 of the SDK it was called FastMCP. Same idea, new name.)
@@ -384,6 +385,98 @@ def _device_findings(backend, days: int) -> tuple[list[dict], bool]:
     return rows, complete
 
 
+# Codes that pause a sign-in rather than fail it, such as "now approve the MFA prompt".
+INTERRUPT_CODES = {50072, 50074, 50076, 50079, 50140}
+
+
+def _clean_upn(upn: str) -> str:
+    """Check that this is one sign-in address. A slash could point Graph at something else."""
+    upn = upn.strip()
+    if "@" not in upn or re.search(r"[\s/\\?]", upn):
+        raise ValueError(f"'{upn}' is not a UPN. Pass a full sign-in address like jane@contoso.com.")
+    return upn
+
+
+def _require_user(backend, upn: str) -> dict | None:
+    """Look up the person first, so a typo says "not found" and never "nothing wrong"."""
+    upn = _clean_upn(upn)
+    match = backend.get_user(upn)
+    return match["user"] if match else None
+
+
+def _sign_in_row(event: dict) -> dict:
+    """One sign-in, trimmed. No IP address or location."""
+    status = event.get("status") or {}
+    code = status.get("errorCode")
+    if code == 0:
+        result = "success"
+    elif code is None:
+        result = "unknown"
+    else:
+        result = "interrupted" if code in INTERRUPT_CODES else "failed"
+    return {
+        "time": event.get("createdDateTime"),
+        "appDisplayName": event.get("appDisplayName"),
+        "clientAppUsed": event.get("clientAppUsed"),
+        "result": result,
+        "errorCode": code,
+        "reason": status.get("failureReason") if result in ("failed", "interrupted") else None,
+        "conditionalAccessStatus": event.get("conditionalAccessStatus"),
+    }
+
+
+GIGABYTE = 1024**3
+
+
+def _bytes(row: dict, column: str) -> int | None:
+    """A size from the usage report. The CSV holds text, and a limit can be blank."""
+    value = (row.get(column) or "").strip()
+    return int(value) if value.isdigit() else None
+
+
+def _days_old(report_date: str | None, now: datetime) -> float:
+    try:
+        days = (now.date() - date.fromisoformat((report_date or "").strip())).days
+        return days if days >= -1 else float("inf")  # a date in the future is wrong, not fresh
+    except ValueError:
+        return float("inf")  # no readable date, so don't trust it
+
+
+def _mailbox_state(row: dict) -> str:
+    """The same four states the Microsoft 365 admin center shows, or unknown."""
+    used = _bytes(row, "Storage Used (Byte)")
+    limits = [("cannotSendOrReceive", "Prohibit Send/Receive Quota (Byte)"),
+              ("cannotSend", "Prohibit Send Quota (Byte)"),
+              ("warning", "Issue Warning Quota (Byte)")]
+    sizes = [(state, _bytes(row, column)) for state, column in limits]
+    if used is None:
+        return "unknown"
+    reached = next((state for state, limit in sizes if limit is not None and used >= limit), None)
+    if reached:
+        return reached
+    # Below every limit we can see. That's only "ok" if none of them is missing.
+    return "unknown" if any(limit is None for _, limit in sizes) else "ok"
+
+
+# Statuses that mean the service works. Anything else, including a status
+# Microsoft adds later, is reported as a problem rather than assumed healthy.
+WORKING_STATUSES = {"serviceOperational", "serviceRestored", "falsePositive", "postIncidentReviewPublished"}
+
+
+def _service_problems(services: list[dict]) -> list[dict]:
+    """Services that aren't working normally, or that have an open issue."""
+    rows = []
+    for service in services:
+        open_issues = [
+            trim(issue, ["id", "title", "classification", "startDateTime"])
+            for issue in service.get("issues") or []
+            if issue.get("isResolved") is not True  # a missing value isn't proof it's over
+        ]
+        if service.get("status") not in WORKING_STATUSES or open_issues:
+            rows.append({"service": service.get("service"), "status": service.get("status"), "openIssues": open_issues})
+    return rows
+
+
 # ---- Health report checks ----
 # Each check reuses a helper above and boils its rows down to a status
 # ("ok" or "warning"), a count, and one plain sentence. No names, no rows:
@@ -529,9 +622,7 @@ def get_user(upn: str) -> dict:
     is enabled, job title, department, group names, and license SKUs.
     Read-only. Never returns phone numbers or addresses.
     """
-    upn = upn.strip()
-    if "@" not in upn:
-        raise ValueError(f"'{upn}' is not a UPN. Pass a full sign-in address like jane@contoso.com.")
+    upn = _clean_upn(upn)
     record = get_backend().get_user(upn)
     if record is None:
         return {"found": False, "message": f"No user found with UPN {upn}."}
@@ -805,6 +896,142 @@ def find_device_risks(days: int = 30) -> dict:
     """
     rows, complete = _device_findings(get_backend(), days)
     return mark_scan(cap_rows(rows), complete)
+
+
+@mcp.tool(annotations=READ_ONLY)
+@audited
+def recent_sign_ins(upn: str, days: int = 7) -> dict:
+    """Show one person's recent sign-ins and why any of them failed.
+
+    Use this for questions like "why can't jane sign in?" or "is something
+    still using her old password?". Covers the last `days` days (default 7,
+    between 1 and 30). Newest first, at most 25 rows.
+
+    Each row has the time, app, client type, result (success, failed,
+    interrupted or unknown), Microsoft's error code and reason, and the
+    Conditional Access result. "interrupted" means Microsoft asked for one more
+    step, such as MFA. Common codes: 50126 wrong password, 50053 locked out,
+    50055 password expired, 50057 account disabled, 53003 blocked by
+    Conditional Access, 53000 device not compliant, 500121 MFA not completed.
+
+    failedCount counts the failures in the rows shown. lastResult is the
+    newest result, so an old failure followed by a success isn't mistaken for a
+    current problem. It is null when there are no sign-ins, which is not
+    proof that sign-in works.
+
+    Limits: interactive sign-ins only. Background sign-ins from an app that is
+    already signed in are not shown. Never returns IP addresses or locations.
+    Needs the AuditLog.Read.All permission and an Entra ID P1 license. Read-only.
+    """
+    if not 1 <= days <= 30:
+        raise ValueError("days must be between 1 and 30.")
+    backend = get_backend()
+    user = _require_user(backend, upn)
+    if user is None:
+        return {"found": False, "message": f"No user found with UPN {upn}."}
+    now = getattr(backend, "now", None) or datetime.now(timezone.utc)
+    rows = [_sign_in_row(event) for event in backend.recent_sign_ins(user["id"], now - timedelta(days=days))]
+    rows.sort(key=lambda row: row["time"] or "", reverse=True)  # lastResult depends on this order
+    result = {"found": True, **cap_rows(rows)}
+    result["failedCount"] = sum(1 for row in result["results"] if row["result"] == "failed")
+    result["lastResult"] = rows[0]["result"] if rows else None
+    if not rows:
+        add_note(result, f"No interactive sign-ins in the last {days} days. That doesn't show whether sign-in works.")
+    return result
+
+
+@mcp.tool(annotations=READ_ONLY)
+@audited
+def mailbox_status(upn: str) -> dict:
+    """Check whether one person has a mailbox and whether it is full.
+
+    Use this for questions like "is jane's mailbox full?" or "why is mail to
+    him bouncing?". Returns hasMailbox, mailboxType (user, shared and so on),
+    state, usedGB, sendLimitGB and reportDate.
+
+    state is one of:
+    - ok
+    - warning: close to the limit
+    - cannotSend: too full to send
+    - cannotSendOrReceive: too full to send, and incoming mail bounces
+    - unknown: the size couldn't be read. Never treat this as ok.
+
+    Limits: sizes come from Microsoft's usage report, which is usually a day or
+    two old, so a mailbox that filled up or was cleaned out today can look
+    wrong. reportIncomplete is true when the report doesn't list this person.
+    That happens with a new mailbox, or when the tenant hides names in reports.
+    Needs the MailboxSettings.Read and Reports.Read.All permissions. Read-only.
+    """
+    backend = get_backend()
+    user = _require_user(backend, upn)
+    if user is None:
+        return {"found": False, "message": f"No user found with UPN {upn}."}
+    settings = backend.mailbox_settings(user["id"])
+    if settings is None:
+        return {"found": True, "hasMailbox": False, "state": None, "reportIncomplete": False,
+                "note": "This person has no Exchange Online mailbox. It may be missing a license, or be on-premises."}
+
+    report = backend.mailbox_usage()
+    row = next(
+        (row for row in report
+         if (row.get("User Principal Name") or "").lower() == user["userPrincipalName"].lower()
+         and (row.get("Is Deleted") or "").lower() != "true"),
+        None,
+    )
+    result = {
+        "found": True,
+        "hasMailbox": True,
+        "mailboxType": settings.get("userPurpose"),
+        "state": _mailbox_state(row) if row else "unknown",
+        "usedGB": None,
+        "sendLimitGB": None,
+        "reportDate": row.get("Report Refresh Date") if row else None,
+        "reportIncomplete": row is None,
+    }
+    now = getattr(backend, "now", None) or datetime.now(timezone.utc)
+    if row and _days_old(row.get("Report Refresh Date"), now) > 7:
+        result["state"], result["reportIncomplete"] = "unknown", True
+        add_note(result, "Microsoft's usage report is more than a week old, so the current size is unknown.")
+    if row:
+        for field, column in (("usedGB", "Storage Used (Byte)"), ("sendLimitGB", "Prohibit Send Quota (Byte)")):
+            size = _bytes(row, column)
+            result[field] = None if size is None else round(size / GIGABYTE, 1)
+    elif report and not any("@" in (line.get("User Principal Name") or "") for line in report):
+        add_note(result, "This tenant hides names in usage reports, so nobody can be matched. An admin can change "
+                         "that in the Microsoft 365 admin center under Settings, Org settings, Reports.")
+    else:
+        add_note(result, "Microsoft's usage report doesn't list this mailbox yet. Its size is unknown.")
+    return result
+
+
+@mcp.tool(annotations=READ_ONLY)
+@audited
+def service_health() -> dict:
+    """Check whether Microsoft 365 itself has a problem right now.
+
+    Use this for questions like "is Outlook down?" or "is it just us?". Lists
+    only services that aren't working normally or have an open issue: service
+    name, status, and each open issue's ID, title, type and start time. Also
+    returns servicesChecked and checkedServices, the names of what was checked.
+    An "advisory" is minor and often affects few people. An "incident" is a
+    real outage. A service can be working normally and still have an advisory.
+
+    An empty list with servicesChecked above zero means Microsoft reports no
+    problems. If servicesChecked is zero, reportIncomplete is true and the
+    answer is unknown, not healthy.
+
+    Limits: Microsoft can take a while to post a new problem, so a clear result
+    early in an outage isn't proof. A listed issue may not affect everyone.
+    Needs the ServiceHealth.Read.All permission. Read-only.
+    """
+    services, complete = get_backend().service_health()
+    result = cap_rows(_service_problems(services))
+    result["servicesChecked"] = len(services)
+    result["checkedServices"] = [service.get("service") for service in services][: config.MAX_ROWS]
+    result["reportIncomplete"] = not services
+    if not services:
+        add_note(result, "Microsoft returned no services, so their health is unknown.")
+    return mark_scan(result, complete)
 
 
 @mcp.tool(annotations=READ_ONLY)

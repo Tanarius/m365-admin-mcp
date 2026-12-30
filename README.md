@@ -25,7 +25,7 @@ Claude Desktop connected to the server, running against my test tenant (sped up,
 
 ## What it does
 
-Eleven tools. All of them only read data.
+Fourteen tools. All of them only read data.
 
 ### Admin basics
 
@@ -35,6 +35,16 @@ Eleven tools. All of them only read data.
 | `license_summary()` | "How many E3 licenses are left?" | `GET /subscribedSkus` | None |
 | `list_users_without_mfa()` | "Who isn't set up for MFA?" | `GET /reports/authenticationMethods/userRegistrationDetails` | Entra ID P1 |
 | `find_inactive_users(days=90)` | "Who hasn't signed in for 90 days?" | `GET /users?$filter=signInActivity/lastSignInDateTime le {date}` | Entra ID P1 |
+
+### Helping one person
+
+These answer "why isn't it working for them?". Tested in mock mode and against simulated Graph responses, not a live tenant yet.
+
+| Tool | Example question | Graph call | License needed |
+| --- | --- | --- | --- |
+| `recent_sign_ins(upn, days=7)` | "Why can't Jane sign in?" | `GET /auditLogs/signIns?$filter=userId eq '{id}'` | Entra ID P1 |
+| `mailbox_status(upn)` | "Is Jane's mailbox full?" | `GET /users/{id}/mailboxSettings`, `/reports/getMailboxUsageDetail(period='D7')` | Exchange Online |
+| `service_health()` | "Is Outlook down, or is it just us?" | `GET /admin/serviceAnnouncement/healthOverviews?$expand=issues` | None |
 
 ### Security review
 
@@ -110,7 +120,7 @@ flowchart LR
 | Tenant lock | The server reads the tenant ID from the access token and won't start if it doesn't match `TENANT_ID` in `.env`. |
 | Result cap | Each tool returns 25 rows at most and says when the list was cut. |
 | Scan limit | Tools that check a whole collection read at most 500 objects from it, and say when the answer may be partial. |
-| Field trimming | Tools return a fixed set of fields. No phone numbers, addresses, rule conditions or IDs. |
+| Field trimming | Tools return a fixed set of fields. No phone numbers, addresses, IP addresses, sign-in locations, rule conditions or directory IDs. Service health includes Microsoft's public issue numbers. |
 | Honest gaps | Microsoft's MFA report can lag behind the directory. When it is missing users, the MFA tools say the answer is incomplete instead of reporting zero, and list those users as unknown. |
 | Audit log | Each tool call adds a line to `audit.log`: time, mode (mock or graph), tool, inputs, row count, success or error. A result built on incomplete data, such as an MFA report that hasn't filled in, is marked `reportIncomplete`. It logs counts, not user data. The health report is one line. |
 | Secrets out of code | The client secret is kept in `.env`, which is in `.gitignore`. |
@@ -126,7 +136,7 @@ The guardrails above are the controls. This is what they protect, and from whom.
 | A prompt-injected AI client asks for something harmful, for example to change a user or delete a rule | There is no tool that writes. The Graph code only sends GET requests, and the app has read-only permissions, so Microsoft would refuse a write anyway. |
 | The app registration later gets a write permission by mistake | The permission check reads the token before every request and stops on any permission not in `config.ALLOWED_ROLES`. |
 | The server points at the wrong tenant, such as a client's tenant instead of the lab | The tenant lock compares the token's tenant with `TENANT_ID` and refuses to run on a mismatch. |
-| A question pulls more data into the AI chat than it needs | Results are capped at 25 rows, scans at 500 objects, and each tool returns a fixed set of fields with no phone numbers, addresses or IDs. |
+| A question pulls more data into the AI chat than it needs | Results are capped at 25 rows, scans at 500 objects, and each tool returns a fixed set of fields with no phone numbers, addresses or directory IDs. |
 | Nobody can tell afterwards what was asked | Every call is a line in `audit.log`, with counts instead of user data. |
 
 **What it does not protect against:**
@@ -136,20 +146,22 @@ The guardrails above are the controls. This is what they protect, and from whom.
 
 ## Permissions
 
-All ten are Microsoft Graph application permissions. All are read-only. This table is also the server's allowed list: any other permission stops it from starting.
+All twelve are Microsoft Graph application permissions. All are read-only. This table is also the server's allowed list: any other permission stops it from starting.
 
 | Permission | Used by | Why |
 | --- | --- | --- |
 | `User.Read.All` | `get_user`, `find_inactive_users`, forwarding, licensed disabled users, MFA report check | Read user profiles and licenses |
 | `GroupMember.Read.All` | `get_user` | Read the groups a user belongs to |
-| `AuditLog.Read.All` | `list_users_without_mfa`, `find_inactive_users`, `list_privileged_users` | Read MFA registration and sign-in activity |
+| `AuditLog.Read.All` | `list_users_without_mfa`, `find_inactive_users`, `list_privileged_users`, `recent_sign_ins` | Read MFA registration and sign-in activity |
 | `Organization.Read.All` | `license_summary`, forwarding, licensed disabled users | Read license SKUs and verified domains |
-| `MailboxSettings.Read` | `list_external_forwarding_rules` | Read inbox rules |
+| `MailboxSettings.Read` | `list_external_forwarding_rules`, `mailbox_status` | Read inbox rules, and whether a mailbox exists |
 | `RoleManagement.Read.Directory` | `list_privileged_users` | Read admin roles and their members |
 | `Policy.Read.All` | `conditional_access_summary` | Read Conditional Access and security defaults |
 | `DelegatedPermissionGrant.Read.All` | `list_risky_app_consents` | Read which apps users and admins consented to |
 | `Application.Read.All` | `list_risky_app_consents` | Read each app's name, owner and publisher |
 | `DeviceManagementManagedDevices.Read.All` | `find_device_risks` | Read Intune devices |
+| `Reports.Read.All` | `mailbox_status` | Read mailbox sizes. It also covers every other Microsoft 365 usage report, so leave it out if you don't need this tool |
+| `ServiceHealth.Read.All` | `service_health` | Read Microsoft 365 service status |
 
 ## Licensing
 
@@ -207,7 +219,7 @@ Then ask Claude "Give me a security overview of this tenant."
 Use a test tenant you own, never a production or client tenant. Several tools need Entra ID P1. A Microsoft 365 Business Premium trial includes it.
 
 1. In the [Entra admin center](https://entra.microsoft.com), go to App registrations and create a new registration. Single tenant, no redirect URI.
-2. Under API permissions, add the ten Microsoft Graph application permissions listed above. Use application permissions, not delegated. Remove the default delegated `User.Read`.
+2. Under API permissions, add the twelve Microsoft Graph application permissions listed above. Use application permissions, not delegated. Remove the default delegated `User.Read`.
 3. Grant admin consent. This needs a Global Administrator.
 4. Under Certificates and secrets, create a client secret. Copy the value now. It is only shown once.
 5. Fill in `.env` (the file named exactly `.env`, not `.env.example`):
@@ -229,7 +241,7 @@ Use a test tenant you own, never a production or client tenant. Several tools ne
 uv run pytest
 ```
 
-There are 99 tests. They cover every tool in mock mode, the row cap, scan limit, field trimming, the audit log, the tool annotations, and the Graph backend against simulated Graph responses: tenant lock, the write-permission guard, 403, the P1 license error, 429 retry, paging, 404, a tenant where Intune isn't set up yet, and an MFA report that hasn't filled in yet. They need no Microsoft account. GitHub Actions runs them on every push.
+There are 139 tests. They cover every tool in mock mode, the row cap, scan limit, field trimming, the audit log, the tool annotations, and the Graph backend against simulated Graph responses: tenant lock, the write-permission guard, 403, the P1 license error, 429 retry, paging, 404, a tenant where Intune isn't set up yet, and an MFA report that hasn't filled in yet. They need no Microsoft account. GitHub Actions runs them on every push.
 
 ## Tested against a live tenant
 
@@ -251,6 +263,7 @@ The breakglass account shows up without MFA because it has no method registered 
 Not verified live yet:
 
 - **`find_device_risks`.** Intune hadn't finished setting up in the trial tenant. It's tested in mock mode and against simulated Graph responses only.
+- **`recent_sign_ins`, `mailbox_status` and `service_health`.** Added after the test tenant was cancelled.
 - **`find_inactive_users`.** Nobody in a new tenant has been inactive for 90 days.
 
 What live testing changed:
@@ -265,6 +278,9 @@ What live testing changed:
 - `list_privileged_users` shows active role assignments only. Roles someone is only eligible for through Privileged Identity Management are not shown. When a group holds a role, the group is listed, not its members.
 - `list_risky_app_consents` checks delegated permissions only. Application permissions granted to apps are not checked yet.
 - Microsoft's MFA registration report can take a day or more to fill in for a new tenant. The MFA tools say so when it is incomplete.
+- `recent_sign_ins` shows interactive sign-ins only.
+- `mailbox_status` uses a report that is usually a day or two old. If the tenant hides names in usage reports, it can't match anyone and says the size is unknown.
+- `service_health` only knows what Microsoft has posted, which can lag behind a new outage.
 - `find_inactive_users` doesn't list users who have never signed in. Graph has no sign-in date for them to filter on.
 - A stolen client secret bypasses this server's guardrails. Someone with the secret can call Graph directly, so the tenant lock, row cap, trimming, and audit log don't apply. Only the read-only permissions in Entra limit what they can do. If a secret leaks, delete it in Entra right away.
 - Graph throttling (429) is retried once, after the wait Graph asks for (30 seconds at most). A second 429 returns an error.
@@ -284,7 +300,7 @@ Details in [NEXT.md](NEXT.md).
 
 | Path | What it is |
 | --- | --- |
-| `server.py` | The MCP server, the eleven tools, and the health report checks |
+| `server.py` | The MCP server, the fourteen tools, and the health report checks |
 | `guardrails.py` | Field trimming, row cap, scan notes, audit log |
 | `mock_backend.py` | Fake tenant, read from `mock_users.json` |
 | `graph_backend.py` | Real tenant, through Microsoft Graph |

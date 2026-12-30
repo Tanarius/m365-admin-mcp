@@ -17,7 +17,8 @@ FORBIDDEN = ["mobilePhone", "streetAddress", "+1 555", "Main St", "conditions", 
              "description", "Can manage all aspects", "disabledPlans", "skuId",
              "createdDateTime", "sessionControls", "signInFrequency", "group-pilot",
              "principalId", "expiryTime", "homepage", "appId", "offline_access",
-             "serialNumber", "imei", "SN-", "lastSyncDaysAgo"]
+             "serialNumber", "imei", "SN-", "lastSyncDaysAgo",
+             "ipAddress", "203.0.113", "location", "Austin", "Item Count", "impactDescription", "timeZone"]
 
 
 @pytest.fixture(autouse=True)
@@ -513,6 +514,129 @@ def test_device_risks_rejects_bad_days():
     assert "between 1 and 365" in server.find_device_risks(days=366)["error"]
 
 
+# ---- recent_sign_ins ----
+
+def test_sign_ins_show_newest_first_with_the_reason():
+    result = server.recent_sign_ins(upn="carla.diaz@contoso.com")
+    assert [row["result"] for row in result["results"]] == ["failed", "failed", "success"]
+    assert result["results"][0]["errorCode"] == 50126 and "invalid username or password" in result["results"][0]["reason"]
+    assert (result["failedCount"], result["lastResult"]) == (2, "failed")
+
+
+def test_an_old_failure_followed_by_a_success_is_not_a_current_problem():
+    result = server.recent_sign_ins(upn="elena.rossi@contoso.com")
+    assert [row["result"] for row in result["results"]] == ["success", "interrupted", "failed"]
+    assert (result["failedCount"], result["lastResult"]) == (1, "success")
+
+
+def test_sign_ins_respect_the_day_window():
+    assert server.recent_sign_ins(upn="hassan.ali@contoso.com")["count"] == 1
+    assert server.recent_sign_ins(upn="hassan.ali@contoso.com", days=30)["count"] == 2
+
+
+def test_no_sign_ins_is_not_reported_as_working():
+    result = server.recent_sign_ins(upn="ivy.chen@contoso.com")
+    assert result["count"] == 0 and result["lastResult"] is None
+    assert "doesn't show whether sign-in works" in result["note"]
+
+
+def test_sign_ins_reject_bad_input():
+    assert "days must be" in server.recent_sign_ins(upn="ava.nguyen@contoso.com", days=31)["error"]
+    assert "not a UPN" in server.recent_sign_ins(upn="ava")["error"]
+    assert server.recent_sign_ins(upn="nobody@contoso.com")["found"] is False
+
+
+# ---- mailbox_status ----
+
+@pytest.mark.parametrize("upn, state", [
+    ("ava.nguyen@contoso.com", "ok"),
+    ("dev.patel@contoso.com", "warning"),
+    ("elena.rossi@contoso.com", "cannotSend"),
+    ("grace.kim@contoso.com", "cannotSendOrReceive"),
+])
+def test_mailbox_states(upn, state):
+    assert server.mailbox_status(upn=upn)["state"] == state
+
+
+def test_mailbox_sizes_and_report_date():
+    result = server.mailbox_status(upn="ava.nguyen@contoso.com")
+    assert (result["usedGB"], result["sendLimitGB"], result["reportDate"]) == (22.5, 99.0, "2026-11-14")
+
+
+def test_no_mailbox_is_said_plainly():
+    result = server.mailbox_status(upn="jamal.wright@contoso.com")
+    assert result["hasMailbox"] is False and "no Exchange Online mailbox" in result["note"]
+
+
+def test_mailbox_missing_from_the_report_is_unknown_not_ok(mock_tenant):
+    result = server.mailbox_status(upn="ivy.chen@contoso.com")
+    assert result["state"] == "unknown" and result["reportIncomplete"] is True
+    assert read_audit(mock_tenant)[0]["reportIncomplete"] is True
+
+
+def test_hidden_names_in_the_report_are_explained(monkeypatch):
+    rows = [{**row, "User Principal Name": "A1B2C3D4"} for row in server._backend.mailbox_usage()]
+    monkeypatch.setattr(server._backend, "mailbox_usage", lambda: rows)
+    result = server.mailbox_status(upn="ava.nguyen@contoso.com")
+    assert result["state"] == "unknown" and "hides names" in result["note"]
+
+
+def usage_row(**changes):
+    row = next(r for r in MockBackend(now=FROZEN_NOW).mailbox_usage() if r["User Principal Name"].startswith("ava"))
+    return {**row, **changes}
+
+
+@pytest.mark.parametrize("changes, state", [
+    ({"Prohibit Send Quota (Byte)": ""}, "unknown"),  # below the limits we can see, but one is missing
+    ({"Prohibit Send Quota (Byte)": "", "Storage Used (Byte)": str(100 * 1024**3)}, "cannotSendOrReceive"),
+    ({"Storage Used (Byte)": ""}, "unknown"),
+    ({"Report Refresh Date": "2026-05-01"}, "unknown"),
+    ({"Report Refresh Date": ""}, "unknown"),
+    ({"Report Refresh Date": "2030-01-01"}, "unknown"),
+])
+def test_gaps_or_an_old_report_never_read_as_ok(monkeypatch, changes, state):
+    monkeypatch.setattr(server._backend, "mailbox_usage", lambda: [usage_row(**changes)])
+    assert server.mailbox_status(upn="ava.nguyen@contoso.com")["state"] == state
+
+
+def test_a_deleted_mailbox_row_is_ignored(monkeypatch):
+    monkeypatch.setattr(server._backend, "mailbox_usage", lambda: [usage_row(**{"Is Deleted": "True"})])
+    assert server.mailbox_status(upn="ava.nguyen@contoso.com")["state"] == "unknown"
+
+
+def test_an_issue_with_no_resolved_flag_counts_as_open(monkeypatch):
+    service = {"service": "Exchange Online", "status": "serviceOperational", "issues": [{"id": "EX1", "title": "t"}]}
+    monkeypatch.setattr(server._backend, "service_health", lambda: ([service], True))
+    assert server.service_health()["results"][0]["openIssues"][0]["id"] == "EX1"
+
+
+def test_a_partial_service_list_says_so(monkeypatch):
+    monkeypatch.setattr(server._backend, "service_health", lambda: ([{"service": "Exchange Online", "status": "serviceOperational"}], False))
+    result = server.service_health()
+    assert result["scanComplete"] is False and result["checkedServices"] == ["Exchange Online"]
+
+
+# ---- service_health ----
+
+def test_service_health_lists_only_current_problems():
+    result = server.service_health()
+    assert [row["service"] for row in result["results"]] == ["Microsoft Teams"]
+    assert result["results"][0]["openIssues"][0]["id"] == "TM100002"
+    assert (result["servicesChecked"], result["reportIncomplete"]) == (3, False)
+
+
+def test_no_services_returned_is_unknown_not_healthy(monkeypatch):
+    monkeypatch.setattr(server._backend, "service_health", lambda: ([], True))
+    result = server.service_health()
+    assert result["count"] == 0 and result["reportIncomplete"] is True and "unknown" in result["note"]
+
+
+def test_a_status_microsoft_adds_later_counts_as_a_problem(monkeypatch):
+    monkeypatch.setattr(server._backend, "service_health",
+                        lambda: ([{"service": "Exchange Online", "status": "somethingNew", "issues": []}], True))
+    assert server.service_health()["count"] == 1
+
+
 # ---- guardrail: row cap ----
 
 def test_row_cap_truncates_and_says_so(monkeypatch):
@@ -557,6 +681,9 @@ def test_no_tool_leaks_personal_fields():
         server.list_risky_app_consents(),
         server.tenant_health_report(),
         server.find_device_risks(days=1),
+        server.recent_sign_ins(upn="carla.diaz@contoso.com", days=30),
+        server.mailbox_status(upn="grace.kim@contoso.com"),
+        server.service_health(),
     ]
     text = json.dumps(outputs)
     for forbidden in FORBIDDEN:
@@ -633,7 +760,8 @@ def test_every_tool_is_annotated_read_only():
     assert set(tools) == {"get_user", "license_summary", "list_users_without_mfa", "find_inactive_users",
                           "list_external_forwarding_rules", "list_privileged_users",
                           "find_licensed_disabled_users", "conditional_access_summary",
-                          "list_risky_app_consents", "tenant_health_report", "find_device_risks"}
+                          "list_risky_app_consents", "tenant_health_report", "find_device_risks",
+                          "recent_sign_ins", "mailbox_status", "service_health"}
     for name, tool in tools.items():
         assert tool.annotations is not None, name
         assert tool.annotations.read_only_hint is True, name
