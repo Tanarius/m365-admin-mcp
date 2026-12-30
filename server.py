@@ -436,7 +436,8 @@ def _bytes(row: dict, column: str) -> int | None:
 
 def _days_old(report_date: str | None, now: datetime) -> float:
     try:
-        return (now.date() - date.fromisoformat((report_date or "").strip())).days
+        days = (now.date() - date.fromisoformat((report_date or "").strip())).days
+        return days if days >= -1 else float("inf")  # a date in the future is wrong, not fresh
     except ValueError:
         return float("inf")  # no readable date, so don't trust it
 

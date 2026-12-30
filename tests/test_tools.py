@@ -592,6 +592,7 @@ def usage_row(**changes):
     ({"Storage Used (Byte)": ""}, "unknown"),
     ({"Report Refresh Date": "2026-05-01"}, "unknown"),
     ({"Report Refresh Date": ""}, "unknown"),
+    ({"Report Refresh Date": "2030-01-01"}, "unknown"),
 ])
 def test_gaps_or_an_old_report_never_read_as_ok(monkeypatch, changes, state):
     monkeypatch.setattr(server._backend, "mailbox_usage", lambda: [usage_row(**changes)])
