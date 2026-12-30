@@ -468,3 +468,99 @@ def test_inactive_users_flattens_sign_in_activity():
     result = server.find_inactive_users(days=90)
     assert result["results"] == [{"displayName": "Dev Patel", "userPrincipalName": "dev@contoso.com",
                                   "lastSignInDateTime": "2026-01-01T00:00:00Z"}]
+
+
+# ---- sign-ins, mailbox usage and service health ----
+
+USER = {"id": "abc", "displayName": "Ben", "userPrincipalName": "ben@contoso.com", "accountEnabled": True}
+USAGE_CSV = (
+    "\ufeffReport Refresh Date,User Principal Name,Is Deleted,Storage Used (Byte),Issue Warning Quota (Byte),"
+    "Prohibit Send Quota (Byte),Prohibit Send/Receive Quota (Byte)\n"
+    "2026-12-20,Ben@contoso.com,False,107374182400,105226698752,106300440576,107374182400\n"
+)
+
+
+def user_or(path_part, answer):
+    """Answer user lookups normally, and `path_part` with `answer(request)`."""
+    def handler(request):
+        if path_part in request.url.path:
+            return answer(request)
+        if request.url.path.endswith(("/memberOf", "/licenseDetails")):
+            return page([])
+        return httpx.Response(200, json=USER)
+    return handler
+
+
+def test_sign_ins_are_filtered_by_user_and_date():
+    seen = []
+
+    def answer(request):
+        seen.append(request.url.params["$filter"])
+        return page([{"createdDateTime": "2026-12-20T10:00:00Z", "appDisplayName": "OfficeHome", "ipAddress": "203.0.113.7",
+                      "status": {"errorCode": 50053, "failureReason": "Locked"}}])
+
+    server._backend = make_backend(user_or("/auditLogs/signIns", answer))
+    result = server.recent_sign_ins(upn="ben@contoso.com")
+    assert seen[0].startswith("userId eq 'abc' and createdDateTime ge ")
+    assert result["lastResult"] == "failed" and "203.0.113.7" not in json.dumps(result)
+
+
+def test_sign_ins_without_p1_say_so():
+    server._backend = make_backend(user_or("/auditLogs/signIns", lambda request: httpx.Response(
+        403, json={"error": {"code": "Authentication_RequestFromNonPremiumTenantOrB2CTenant"}})))
+    assert "P1" in server.recent_sign_ins(upn="ben@contoso.com")["error"]
+
+
+def usage_handler(location="https://reports.office.com/data/download/x"):
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        if request.url.host == "reports.office.com":
+            return httpx.Response(200, content=USAGE_CSV.encode("utf-8"))
+        if "getMailboxUsageDetail" in request.url.path:
+            return httpx.Response(302, headers={"Location": location})
+        if request.url.path.endswith("/mailboxSettings"):
+            return httpx.Response(200, json={"userPurpose": "user"})
+        if request.url.path.endswith(("/memberOf", "/licenseDetails")):
+            return page([])
+        return httpx.Response(200, json=USER)
+
+    return handler, seen
+
+
+def test_mailbox_report_is_downloaded_without_sending_the_token():
+    handler, seen = usage_handler()
+    server._backend = make_backend(handler)
+    result = server.mailbox_status(upn="ben@contoso.com")
+    assert result["state"] == "cannotSendOrReceive" and result["usedGB"] == 100.0
+    assert "Authorization" not in seen[-1].headers and all(request.method == "GET" for request in seen)
+
+
+def test_mailbox_report_link_must_be_https():
+    handler, _ = usage_handler("http://reports.office.com/data/download/x")
+    server._backend = make_backend(handler)
+    assert "isn't https" in server.mailbox_status(upn="ben@contoso.com")["error"]
+
+
+def test_no_mailbox_from_graph_404():
+    server._backend = make_backend(user_or("/mailboxSettings", lambda request: httpx.Response(404, json={})))
+    assert server.mailbox_status(upn="ben@contoso.com")["hasMailbox"] is False
+
+
+def test_service_health_asks_for_issues_and_names_its_permission():
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        return page([{"service": "Exchange Online", "status": "serviceInterruption", "issues": []}])
+
+    server._backend = make_backend(handler)
+    assert server.service_health()["results"][0]["service"] == "Exchange Online"
+    assert seen[-1].url.params["$expand"] == "issues"
+    server._backend = make_backend(lambda request: httpx.Response(403, json={}))
+    assert "ServiceHealth.Read.All" in server.service_health()["error"]
+
+
+def test_the_new_read_permissions_are_allowed():
+    make_backend(lambda request: page([]), roles=["Reports.Read.All", "ServiceHealth.Read.All"])

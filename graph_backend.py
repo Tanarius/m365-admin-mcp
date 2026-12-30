@@ -8,6 +8,8 @@ in this file: it can only read.
 """
 
 import base64
+import csv
+import io
 import json
 import re
 import time
@@ -123,6 +125,11 @@ class GraphBackend:
         return token
 
     def _get(self, url: str, params: dict | None, needs: str) -> dict | None:
+        """Send one GET to Graph and return its JSON, or None for a 404."""
+        response = self._send(url, params, needs)
+        return None if response is None else response.json()
+
+    def _send(self, url: str, params: dict | None, needs: str) -> httpx.Response | None:
         """Send one GET to Graph and turn failures into plain messages.
 
         `needs` is the permission this call relies on, so a 403 can name it.
@@ -133,8 +140,8 @@ class GraphBackend:
         if response.status_code == 429:
             self._sleep(retry_after_seconds(response))
             response = self._http.get(url, params=params, headers={"Authorization": f"Bearer {self._token()}"})
-        if response.status_code == 200:
-            return response.json()
+        if response.status_code in (200, 302):  # 302: a usage report, handled by _get_report
+            return response
         if response.status_code == 404:
             return None
         if "premium license" in response.text or "NonPremiumTenant" in response.text:
@@ -163,6 +170,25 @@ class GraphBackend:
         if response.status_code == 429:
             raise GraphError("Microsoft Graph is still throttling requests (429) after one retry. Wait a minute and try again.")
         raise GraphError(f"Microsoft Graph returned an error ({response.status_code}): {response.text[:200]}")
+
+    def _get_report(self, path: str, needs: str) -> list[dict]:
+        """Download a usage report. These come as a CSV file, not JSON.
+
+        Graph answers with a redirect to a short-lived download link. That link
+        works on its own, so our access token is not sent to it.
+        PowerShell comparison: Import-Csv on the file the cmdlet saves.
+        """
+        response = self._send(f"{GRAPH}{path}", None, needs)
+        if response is None:
+            return []
+        if response.status_code == 302:
+            link = response.headers.get("Location", "")
+            if not link.startswith("https://"):
+                raise GraphError("Microsoft Graph sent a report download link that isn't https. Refusing to follow it.")
+            response = self._http.get(link)
+            if response.status_code != 200:
+                raise GraphError(f"The usage report download failed ({response.status_code}). Try again.")
+        return list(csv.DictReader(io.StringIO(response.content.decode("utf-8-sig"))))
 
     def _get_rows(self, path: str, params: dict | None, needs: str) -> list[dict]:
         """Collect rows from a list endpoint, following Graph's paging.
@@ -350,3 +376,34 @@ class GraphBackend:
             },
             "User.Read.All and AuditLog.Read.All",
         )
+
+    def recent_sign_ins(self, user_id: str, since: datetime) -> list[dict]:
+        """One user's interactive sign-ins since a date, newest first.
+
+        PowerShell comparison: Get-MgAuditLogSignIn -Filter "userId eq '...'".
+        """
+        since_text = since.strftime("%Y-%m-%dT%H:%M:%SZ")
+        return self._get_rows(
+            "/auditLogs/signIns",
+            {"$filter": f"userId eq '{user_id}' and createdDateTime ge {since_text}"},
+            "AuditLog.Read.All",
+        )
+
+    def mailbox_settings(self, user_id: str) -> dict | None:
+        """One mailbox's settings, for its type. None if the user has no mailbox."""
+        return self._get(f"{GRAPH}/users/{user_id}/mailboxSettings", None, "MailboxSettings.Read")
+
+    def mailbox_usage(self) -> list[dict]:
+        """The mailbox usage report: size and limits for every mailbox, a day or two old.
+
+        PowerShell comparison: Get-MgReportMailboxUsageDetail -Period D7.
+        """
+        return self._get_report("/reports/getMailboxUsageDetail(period='D7')", "Reports.Read.All")
+
+    def service_health(self) -> tuple[list[dict], bool]:
+        """The status of every Microsoft 365 service, with its issues.
+
+        PowerShell comparison: Get-MgServiceAnnouncementHealthOverview -ExpandProperty issues.
+        """
+        return self._get_all("/admin/serviceAnnouncement/healthOverviews", {"$expand": "issues"},
+                             "ServiceHealth.Read.All")

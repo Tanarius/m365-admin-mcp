@@ -83,6 +83,8 @@ ALLOWED_ROLES = frozenset(
         "Policy.Read.All",
         "DelegatedPermissionGrant.Read.All",
         "Application.Read.All",
+        "Reports.Read.All",
+        "ServiceHealth.Read.All",
     }
 )
 
