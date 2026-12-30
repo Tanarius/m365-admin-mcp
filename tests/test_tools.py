@@ -581,10 +581,38 @@ def test_hidden_names_in_the_report_are_explained(monkeypatch):
     assert result["state"] == "unknown" and "hides names" in result["note"]
 
 
-def test_mailbox_with_no_limits_in_the_report_is_unknown(monkeypatch):
-    row = {"User Principal Name": "ava.nguyen@contoso.com", "Storage Used (Byte)": "5", "Prohibit Send Quota (Byte)": ""}
-    monkeypatch.setattr(server._backend, "mailbox_usage", lambda: [row])
+def usage_row(**changes):
+    row = next(r for r in MockBackend(now=FROZEN_NOW).mailbox_usage() if r["User Principal Name"].startswith("ava"))
+    return {**row, **changes}
+
+
+@pytest.mark.parametrize("changes, state", [
+    ({"Prohibit Send Quota (Byte)": ""}, "unknown"),  # below the limits we can see, but one is missing
+    ({"Prohibit Send Quota (Byte)": "", "Storage Used (Byte)": str(100 * 1024**3)}, "cannotSendOrReceive"),
+    ({"Storage Used (Byte)": ""}, "unknown"),
+    ({"Report Refresh Date": "2026-05-01"}, "unknown"),
+    ({"Report Refresh Date": ""}, "unknown"),
+])
+def test_gaps_or_an_old_report_never_read_as_ok(monkeypatch, changes, state):
+    monkeypatch.setattr(server._backend, "mailbox_usage", lambda: [usage_row(**changes)])
+    assert server.mailbox_status(upn="ava.nguyen@contoso.com")["state"] == state
+
+
+def test_a_deleted_mailbox_row_is_ignored(monkeypatch):
+    monkeypatch.setattr(server._backend, "mailbox_usage", lambda: [usage_row(**{"Is Deleted": "True"})])
     assert server.mailbox_status(upn="ava.nguyen@contoso.com")["state"] == "unknown"
+
+
+def test_an_issue_with_no_resolved_flag_counts_as_open(monkeypatch):
+    service = {"service": "Exchange Online", "status": "serviceOperational", "issues": [{"id": "EX1", "title": "t"}]}
+    monkeypatch.setattr(server._backend, "service_health", lambda: ([service], True))
+    assert server.service_health()["results"][0]["openIssues"][0]["id"] == "EX1"
+
+
+def test_a_partial_service_list_says_so(monkeypatch):
+    monkeypatch.setattr(server._backend, "service_health", lambda: ([{"service": "Exchange Online", "status": "serviceOperational"}], False))
+    result = server.service_health()
+    assert result["scanComplete"] is False and result["checkedServices"] == ["Exchange Online"]
 
 
 # ---- service_health ----

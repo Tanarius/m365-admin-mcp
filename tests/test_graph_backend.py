@@ -6,6 +6,8 @@ exactly what Graph sends back for errors and paging.
 
 import base64
 import json
+import logging
+from datetime import datetime, timezone
 
 import httpx
 import pytest
@@ -473,10 +475,11 @@ def test_inactive_users_flattens_sign_in_activity():
 # ---- sign-ins, mailbox usage and service health ----
 
 USER = {"id": "abc", "displayName": "Ben", "userPrincipalName": "ben@contoso.com", "accountEnabled": True}
+TODAY = datetime.now(timezone.utc).date().isoformat()
 USAGE_CSV = (
     "\ufeffReport Refresh Date,User Principal Name,Is Deleted,Storage Used (Byte),Issue Warning Quota (Byte),"
     "Prohibit Send Quota (Byte),Prohibit Send/Receive Quota (Byte)\n"
-    "2026-12-20,Ben@contoso.com,False,107374182400,105226698752,106300440576,107374182400\n"
+    f"{TODAY},Ben@contoso.com,False,107374182400,105226698752,106300440576,107374182400\n"
 )
 
 
@@ -564,3 +567,39 @@ def test_service_health_asks_for_issues_and_names_its_permission():
 
 def test_the_new_read_permissions_are_allowed():
     make_backend(lambda request: page([]), roles=["Reports.Read.All", "ServiceHealth.Read.All"])
+
+
+@pytest.mark.parametrize("upn", ["ben@contoso.com/manager", "x@y/../../organization", "ben@contoso.com?$select=id", "a b@c.com"])
+def test_an_address_cannot_reach_another_graph_path(upn):
+    seen = []
+    server._backend = make_backend(lambda request: seen.append(request) or page([]))
+    for tool in (server.get_user, server.recent_sign_ins, server.mailbox_status):
+        assert "not a UPN" in tool(upn=upn)["error"]
+    assert seen == []
+
+
+def test_graph_error_details_are_not_passed_on():
+    server._backend = make_backend(lambda request: httpx.Response(
+        500, json={"error": {"code": "UnknownError", "message": "Failed for 203.0.113.7, +1 555 0100"}}))
+    error = server.service_health()["error"]
+    assert "UnknownError" in error and "203.0.113.7" not in error and "555" not in error
+
+
+def test_the_report_link_is_not_logged(caplog):
+    handler, _ = usage_handler("https://reports.office.com/x?sig=SECRET")
+    server._backend = make_backend(handler)
+    with caplog.at_level(logging.INFO):
+        server.mailbox_status(upn="ben@contoso.com")
+    assert "SECRET" not in caplog.text
+
+
+def test_newest_sign_in_decides_even_if_graph_sends_them_out_of_order():
+    rows = [{"createdDateTime": "2026-12-20T08:00:00Z", "status": {"errorCode": 0}},
+            {"createdDateTime": "2026-12-20T10:00:00Z", "status": {"errorCode": 50053}}]
+    server._backend = make_backend(user_or("/auditLogs/signIns", lambda request: page(rows)))
+    assert server.recent_sign_ins(upn="ben@contoso.com")["lastResult"] == "failed"
+
+
+def test_an_unexpected_redirect_is_explained():
+    server._backend = make_backend(lambda request: httpx.Response(302, headers={"Location": "https://x.example"}))
+    assert "unexpected redirect" in server.service_health()["error"]

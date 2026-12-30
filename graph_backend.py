@@ -11,6 +11,7 @@ import base64
 import csv
 import io
 import json
+import logging
 import re
 import time
 from datetime import datetime
@@ -21,6 +22,10 @@ import msal
 
 import config
 from errors import GraphError  # noqa: F401  (re-exported: tests import it from here)
+
+# httpx logs every address it calls. A report download link works for anyone who
+# has it, and other addresses hold user IDs, so keep them out of the console.
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
 GRAPH = "https://graph.microsoft.com/v1.0"
 GUID = re.compile(r"^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$")
@@ -61,6 +66,18 @@ def retry_after_seconds(response: httpx.Response) -> int:
     value = response.headers.get("Retry-After", "")
     seconds = int(value) if value.strip().isdigit() else 5
     return min(seconds, 30)
+
+
+def error_code(response: httpx.Response) -> str:
+    """Graph's short error code, such as "UnknownError".
+
+    Not the whole message: it can hold IDs or addresses that the tools never share.
+    """
+    try:
+        code = str(response.json()["error"]["code"])
+    except (ValueError, KeyError, TypeError):
+        return "no details given"
+    return code if re.fullmatch(r"[\w.]{1,80}", code) else "no details given"
 
 
 class GraphBackend:
@@ -127,7 +144,11 @@ class GraphBackend:
     def _get(self, url: str, params: dict | None, needs: str) -> dict | None:
         """Send one GET to Graph and return its JSON, or None for a 404."""
         response = self._send(url, params, needs)
-        return None if response is None else response.json()
+        if response is None:
+            return None
+        if response.status_code != 200:
+            raise GraphError("Microsoft Graph sent an unexpected redirect. Try again.")
+        return response.json()
 
     def _send(self, url: str, params: dict | None, needs: str) -> httpx.Response | None:
         """Send one GET to Graph and turn failures into plain messages.
@@ -169,7 +190,7 @@ class GraphBackend:
             raise GraphError("Microsoft Graph rejected the token (401). Check CLIENT_ID and CLIENT_SECRET in .env.")
         if response.status_code == 429:
             raise GraphError("Microsoft Graph is still throttling requests (429) after one retry. Wait a minute and try again.")
-        raise GraphError(f"Microsoft Graph returned an error ({response.status_code}): {response.text[:200]}")
+        raise GraphError(f"Microsoft Graph returned an error ({response.status_code}): {error_code(response)}")
 
     def _get_report(self, path: str, needs: str) -> list[dict]:
         """Download a usage report. These come as a CSV file, not JSON.
@@ -227,7 +248,7 @@ class GraphBackend:
     def get_user(self, upn: str) -> dict | None:
         """Fetch one user, then their groups and licenses. Three GETs."""
         fields = "id,displayName,userPrincipalName,accountEnabled,jobTitle,department"
-        user = self._get(f"{GRAPH}/users/{quote(upn)}", {"$select": fields}, "User.Read.All")
+        user = self._get(f"{GRAPH}/users/{quote(upn, safe='')}", {"$select": fields}, "User.Read.All")
         if user is None:
             return None
         member_of = self._get_rows(f"/users/{user['id']}/memberOf", {"$select": "displayName"}, "GroupMember.Read.All")

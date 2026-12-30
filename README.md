@@ -120,7 +120,7 @@ flowchart LR
 | Tenant lock | The server reads the tenant ID from the access token and won't start if it doesn't match `TENANT_ID` in `.env`. |
 | Result cap | Each tool returns 25 rows at most and says when the list was cut. |
 | Scan limit | Tools that check a whole collection read at most 500 objects from it, and say when the answer may be partial. |
-| Field trimming | Tools return a fixed set of fields. No phone numbers, addresses, IP addresses, sign-in locations, rule conditions or IDs. |
+| Field trimming | Tools return a fixed set of fields. No phone numbers, addresses, IP addresses, sign-in locations, rule conditions or directory IDs. Service health includes Microsoft's public issue numbers. |
 | Honest gaps | Microsoft's MFA report can lag behind the directory. When it is missing users, the MFA tools say the answer is incomplete instead of reporting zero, and list those users as unknown. |
 | Audit log | Each tool call adds a line to `audit.log`: time, mode (mock or graph), tool, inputs, row count, success or error. A result built on incomplete data, such as an MFA report that hasn't filled in, is marked `reportIncomplete`. It logs counts, not user data. The health report is one line. |
 | Secrets out of code | The client secret is kept in `.env`, which is in `.gitignore`. |
@@ -136,7 +136,7 @@ The guardrails above are the controls. This is what they protect, and from whom.
 | A prompt-injected AI client asks for something harmful, for example to change a user or delete a rule | There is no tool that writes. The Graph code only sends GET requests, and the app has read-only permissions, so Microsoft would refuse a write anyway. |
 | The app registration later gets a write permission by mistake | The permission check reads the token before every request and stops on any permission not in `config.ALLOWED_ROLES`. |
 | The server points at the wrong tenant, such as a client's tenant instead of the lab | The tenant lock compares the token's tenant with `TENANT_ID` and refuses to run on a mismatch. |
-| A question pulls more data into the AI chat than it needs | Results are capped at 25 rows, scans at 500 objects, and each tool returns a fixed set of fields with no phone numbers, addresses or IDs. |
+| A question pulls more data into the AI chat than it needs | Results are capped at 25 rows, scans at 500 objects, and each tool returns a fixed set of fields with no phone numbers, addresses or directory IDs. |
 | Nobody can tell afterwards what was asked | Every call is a line in `audit.log`, with counts instead of user data. |
 
 **What it does not protect against:**
@@ -241,7 +241,7 @@ Use a test tenant you own, never a production or client tenant. Several tools ne
 uv run pytest
 ```
 
-There are 123 tests. They cover every tool in mock mode, the row cap, scan limit, field trimming, the audit log, the tool annotations, and the Graph backend against simulated Graph responses: tenant lock, the write-permission guard, 403, the P1 license error, 429 retry, paging, 404, a tenant where Intune isn't set up yet, and an MFA report that hasn't filled in yet. They need no Microsoft account. GitHub Actions runs them on every push.
+There are 138 tests. They cover every tool in mock mode, the row cap, scan limit, field trimming, the audit log, the tool annotations, and the Graph backend against simulated Graph responses: tenant lock, the write-permission guard, 403, the P1 license error, 429 retry, paging, 404, a tenant where Intune isn't set up yet, and an MFA report that hasn't filled in yet. They need no Microsoft account. GitHub Actions runs them on every push.
 
 ## Tested against a live tenant
 

@@ -5,7 +5,8 @@ is one cmdlet. Claude reads the docstrings (like Get-Help text) to decide
 which tool answers the question it was asked.
 """
 
-from datetime import datetime, timedelta, timezone
+import re
+from datetime import date, datetime, timedelta, timezone
 
 # MCPServer is the class that turns plain Python functions into MCP tools.
 # (In version 1 of the SDK it was called FastMCP. Same idea, new name.)
@@ -388,11 +389,17 @@ def _device_findings(backend, days: int) -> tuple[list[dict], bool]:
 INTERRUPT_CODES = {50072, 50074, 50076, 50079, 50140}
 
 
+def _clean_upn(upn: str) -> str:
+    """Check that this is one sign-in address. A slash could point Graph at something else."""
+    upn = upn.strip()
+    if "@" not in upn or re.search(r"[\s/\\?]", upn):
+        raise ValueError(f"'{upn}' is not a UPN. Pass a full sign-in address like jane@contoso.com.")
+    return upn
+
+
 def _require_user(backend, upn: str) -> dict | None:
     """Look up the person first, so a typo says "not found" and never "nothing wrong"."""
-    upn = upn.strip()
-    if "@" not in upn:
-        raise ValueError(f"'{upn}' is not a UPN. Pass a full sign-in address like jane@contoso.com.")
+    upn = _clean_upn(upn)
     match = backend.get_user(upn)
     return match["user"] if match else None
 
@@ -427,6 +434,13 @@ def _bytes(row: dict, column: str) -> int | None:
     return int(value) if value.isdigit() else None
 
 
+def _days_old(report_date: str | None, now: datetime) -> float:
+    try:
+        return (now.date() - date.fromisoformat((report_date or "").strip())).days
+    except ValueError:
+        return float("inf")  # no readable date, so don't trust it
+
+
 def _mailbox_state(row: dict) -> str:
     """The same four states the Microsoft 365 admin center shows, or unknown."""
     used = _bytes(row, "Storage Used (Byte)")
@@ -434,9 +448,13 @@ def _mailbox_state(row: dict) -> str:
               ("cannotSend", "Prohibit Send Quota (Byte)"),
               ("warning", "Issue Warning Quota (Byte)")]
     sizes = [(state, _bytes(row, column)) for state, column in limits]
-    if used is None or all(limit is None for _, limit in sizes):
+    if used is None:
         return "unknown"
-    return next((state for state, limit in sizes if limit is not None and used >= limit), "ok")
+    reached = next((state for state, limit in sizes if limit is not None and used >= limit), None)
+    if reached:
+        return reached
+    # Below every limit we can see. That's only "ok" if none of them is missing.
+    return "unknown" if any(limit is None for _, limit in sizes) else "ok"
 
 
 # Statuses that mean the service works. Anything else, including a status
@@ -451,7 +469,7 @@ def _service_problems(services: list[dict]) -> list[dict]:
         open_issues = [
             trim(issue, ["id", "title", "classification", "startDateTime"])
             for issue in service.get("issues") or []
-            if issue.get("isResolved") is False
+            if issue.get("isResolved") is not True  # a missing value isn't proof it's over
         ]
         if service.get("status") not in WORKING_STATUSES or open_issues:
             rows.append({"service": service.get("service"), "status": service.get("status"), "openIssues": open_issues})
@@ -603,9 +621,7 @@ def get_user(upn: str) -> dict:
     is enabled, job title, department, group names, and license SKUs.
     Read-only. Never returns phone numbers or addresses.
     """
-    upn = upn.strip()
-    if "@" not in upn:
-        raise ValueError(f"'{upn}' is not a UPN. Pass a full sign-in address like jane@contoso.com.")
+    upn = _clean_upn(upn)
     record = get_backend().get_user(upn)
     if record is None:
         return {"found": False, "message": f"No user found with UPN {upn}."}
@@ -914,6 +930,7 @@ def recent_sign_ins(upn: str, days: int = 7) -> dict:
         return {"found": False, "message": f"No user found with UPN {upn}."}
     now = getattr(backend, "now", None) or datetime.now(timezone.utc)
     rows = [_sign_in_row(event) for event in backend.recent_sign_ins(user["id"], now - timedelta(days=days))]
+    rows.sort(key=lambda row: row["time"] or "", reverse=True)  # lastResult depends on this order
     result = {"found": True, **cap_rows(rows)}
     result["failedCount"] = sum(1 for row in result["results"] if row["result"] == "failed")
     result["lastResult"] = rows[0]["result"] if rows else None
@@ -970,6 +987,10 @@ def mailbox_status(upn: str) -> dict:
         "reportDate": row.get("Report Refresh Date") if row else None,
         "reportIncomplete": row is None,
     }
+    now = getattr(backend, "now", None) or datetime.now(timezone.utc)
+    if row and _days_old(row.get("Report Refresh Date"), now) > 7:
+        result["state"], result["reportIncomplete"] = "unknown", True
+        add_note(result, "Microsoft's usage report is more than a week old, so the current size is unknown.")
     if row:
         for field, column in (("usedGB", "Storage Used (Byte)"), ("sendLimitGB", "Prohibit Send Quota (Byte)")):
             size = _bytes(row, column)
@@ -990,7 +1011,9 @@ def service_health() -> dict:
     Use this for questions like "is Outlook down?" or "is it just us?". Lists
     only services that aren't working normally or have an open issue: service
     name, status, and each open issue's ID, title, type and start time. Also
-    returns servicesChecked.
+    returns servicesChecked and checkedServices, the names of what was checked.
+    An "advisory" is minor and often affects few people. An "incident" is a
+    real outage. A service can be working normally and still have an advisory.
 
     An empty list with servicesChecked above zero means Microsoft reports no
     problems. If servicesChecked is zero, reportIncomplete is true and the
@@ -1003,6 +1026,7 @@ def service_health() -> dict:
     services, complete = get_backend().service_health()
     result = cap_rows(_service_problems(services))
     result["servicesChecked"] = len(services)
+    result["checkedServices"] = [service.get("service") for service in services][: config.MAX_ROWS]
     result["reportIncomplete"] = not services
     if not services:
         add_note(result, "Microsoft returned no services, so their health is unknown.")
