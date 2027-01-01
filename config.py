@@ -88,6 +88,26 @@ ALLOWED_ROLES = frozenset(
     }
 )
 
+# An Entra role can let an app write even when its Graph permissions only read.
+# An access token lists the roles its app holds as template IDs, which are the
+# same in every tenant. The server refuses to start with any of these.
+# Other IDs are let through: Microsoft puts ordinary ones in every token.
+WRITE_ROLES = {
+    GLOBAL_ADMIN_TEMPLATE_ID: "Global Administrator",
+    "e8611ab8-c189-46e8-94e1-60213ab1f814": "Privileged Role Administrator",
+    "7be44c8a-adaf-4e2a-84d6-ab2649e08a13": "Privileged Authentication Administrator",
+    "fe930be7-5e62-47db-91af-98c3a49a38b1": "User Administrator",
+    "29232cdf-9323-42fd-ade2-1d097af3e4de": "Exchange Administrator",
+    "9b895d92-2cd3-44c7-9d02-a6ac2d5ea5c3": "Application Administrator",
+    "158c047a-c907-4556-b7ef-446551a6b5f7": "Cloud Application Administrator",
+    "3a2c62db-5318-420d-8d74-23affee5d9d5": "Intune Administrator",
+    "194ae4cb-b126-40b2-bd5b-6091b380977d": "Security Administrator",
+    "b1be1c3e-b65d-4f19-8427-f6fa0d97feb9": "Conditional Access Administrator",
+    "729827e3-9c14-49f7-bb1b-9608f156bbb8": "Helpdesk Administrator",
+    "c4e39bd9-1100-46d3-8c65-fb160da0071f": "Authentication Administrator",
+    "fdd7a751-b60b-444a-984c-02652fe8fa1c": "Groups Administrator",
+}
+
 # Guardrail: every tool call is appended to this file.
 AUDIT_LOG_PATH = PROJECT_DIR / "audit.log"
 

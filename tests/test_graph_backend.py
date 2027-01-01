@@ -115,7 +115,7 @@ def test_every_request_is_a_get_with_a_bearer_token():
 def test_get_user_combines_three_calls_and_keeps_only_groups():
     def handler(request):
         path = request.url.path
-        if path.endswith("/memberOf"):
+        if path.endswith("/transitiveMemberOf"):
             return page([
                 {"@odata.type": "#microsoft.graph.group", "displayName": "Help Desk"},
                 {"@odata.type": "#microsoft.graph.directoryRole", "displayName": "Global Reader"},
@@ -127,9 +127,86 @@ def test_get_user_combines_three_calls_and_keeps_only_groups():
 
     server._backend = make_backend(handler)
     user = server.get_user(upn="ben@contoso.com")["user"]
-    assert user["groups"] == ["Help Desk"]
+    assert user["groups"] == ["Help Desk"] and user["adminRoles"] == ["Global Reader"] and user["membershipsComplete"]
     assert user["licenses"] == ["SPE_E3"]
     assert "id" not in user
+
+
+def one_person(memberships=None, next_page=None, registration=None, rules=None, rules_status=200, enabled=True):
+    """One user, answered the way Graph would."""
+    def handler(request):
+        path = request.url.path
+        if "page2" in str(request.url):
+            return page(next_page)
+        if path.endswith("/transitiveMemberOf"):
+            assert not request.url.params  # query options there need a special header
+            return page(memberships or [], "https://graph.microsoft.com/v1.0/users/abc/transitiveMemberOf?page2" if next_page else None)
+        if path.endswith("/licenseDetails"):
+            return page([])
+        if "/userRegistrationDetails/" in path:
+            return httpx.Response(200, json=registration) if registration else httpx.Response(404, json={})
+        if path.endswith("/messageRules"):
+            return httpx.Response(rules_status, json={"value": rules or []})
+        if path.endswith("/organization"):
+            return page([{"verifiedDomains": [{"name": "contoso.com"}]}])
+        return httpx.Response(200, json={"id": "abc", "displayName": "Ben", "userPrincipalName": "ben@contoso.com", "accountEnabled": enabled})
+    server._backend = make_backend(handler)
+
+
+def test_an_admin_role_on_the_second_page_is_not_missed():
+    groups = [{"@odata.type": "#microsoft.graph.group", "displayName": f"Group {n}"} for n in range(100)]
+    one_person(groups, next_page=[{"@odata.type": "#microsoft.graph.directoryRole", "displayName": "Global Administrator"}])
+    user = server.get_user(upn="ben@contoso.com")["user"]
+    assert len(user["groups"]) == 100 and user["adminRoles"] == ["Global Administrator"] and user["membershipsComplete"]
+
+
+def test_too_many_memberships_says_so(monkeypatch):
+    monkeypatch.setattr(config, "MAX_SCAN", 5)
+    one_person([{"@odata.type": "#microsoft.graph.group", "displayName": f"Group {n}"} for n in range(9)])
+    assert server.get_user(upn="ben@contoso.com")["user"]["membershipsComplete"] is False
+
+
+OUTSIDE = {"displayName": "x", "isEnabled": True, "actions": {"forwardTo": [{"emailAddress": {"address": "me@gmail.com"}}]}}
+
+
+def test_a_blocked_persons_forwarding_is_still_found_and_their_mfa_is_unknown():
+    one_person(rules=[OUTSIDE], enabled=False)
+    found = server.user_security_check(upn="ben@contoso.com")
+    assert found["externalForwarding"][0]["externalRecipients"] == ["me@gmail.com"] and found["isMfaRegistered"] is None and found["note"]
+
+
+def test_rules_that_could_not_be_read_are_not_no_rules():
+    one_person(registration={"id": "abc", "isMfaRegistered": False}, rules_status=403)
+    found = server.user_security_check(upn="ben@contoso.com")
+    assert found["externalForwarding"] is None and found["isMfaRegistered"] is False
+    assert [part["check"] for part in found["couldNotCheck"]] == ["forwarding"]
+
+
+def test_no_mailbox_means_no_rules():
+    one_person(registration={"id": "abc", "isMfaRegistered": True}, rules_status=404)
+    found = server.user_security_check(upn="ben@contoso.com")
+    assert found["externalForwarding"] == [] and found["isMfaRegistered"] is True and not found["couldNotCheck"]
+
+
+def test_the_token_is_never_sent_to_another_site():
+    seen = []
+
+    def handler(request):
+        seen.append(request.url.host)
+        return page([{"skuPartNumber": "A"}], "https://graph.microsoft.com.evil.example/next")
+    with pytest.raises(GraphError, match="another site"):
+        make_backend(handler).subscribed_skus()
+    assert seen == ["graph.microsoft.com"]
+
+
+def test_an_app_holding_an_admin_role_is_refused():
+    def token(wids):
+        payload = base64.urlsafe_b64encode(json.dumps({"tid": TENANT, "roles": ["User.Read.All"], "wids": wids}).encode()).decode().rstrip("=")
+        return f"h.{payload}.s"
+    client = httpx.Client(transport=httpx.MockTransport(lambda request: page([])))
+    GraphBackend(http_client=client, get_token=lambda: token(["0997a1d0-0d1d-4acb-b408-d5ca73121e90"]))  # an ordinary ID
+    with pytest.raises(GraphError, match="Global Administrator"):
+        GraphBackend(http_client=client, get_token=lambda: token([config.GLOBAL_ADMIN_TEMPLATE_ID]))
 
 
 def test_get_user_404_means_not_found():
@@ -488,7 +565,7 @@ def user_or(path_part, answer):
     def handler(request):
         if path_part in request.url.path:
             return answer(request)
-        if request.url.path.endswith(("/memberOf", "/licenseDetails")):
+        if request.url.path.endswith(("/transitiveMemberOf", "/licenseDetails")):
             return page([])
         return httpx.Response(200, json=USER)
     return handler
@@ -525,7 +602,7 @@ def usage_handler(location="https://reports.office.com/data/download/x"):
             return httpx.Response(302, headers={"Location": location})
         if request.url.path.endswith("/mailboxSettings"):
             return httpx.Response(200, json={"userPurpose": "user"})
-        if request.url.path.endswith(("/memberOf", "/licenseDetails")):
+        if request.url.path.endswith(("/transitiveMemberOf", "/licenseDetails")):
             return page([])
         return httpx.Response(200, json=USER)
 

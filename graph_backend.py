@@ -57,6 +57,11 @@ def roles_of(token: str) -> list[str]:
     return _claims(token).get("roles", [])
 
 
+def admin_roles_of(token: str) -> list[str]:
+    """Read the Entra roles the app itself holds (the "wids" claim), as template IDs."""
+    return _claims(token).get("wids") or []
+
+
 def retry_after_seconds(response: httpx.Response) -> int:
     """How long Graph asked us to wait after a 429, from its Retry-After header.
 
@@ -139,6 +144,12 @@ class GraphBackend:
                     f"The app registration has permission {role}, which this read-only server does not allow. "
                     "Remove it in Entra and restart."
                 )
+        for role in admin_roles_of(token):
+            if name := config.WRITE_ROLES.get(str(role).lower()):
+                raise GraphError(
+                    f"The app registration holds the Entra role {name}, which can make changes. "
+                    "This server only reads. Remove the role in Entra and restart."
+                )
         return token
 
     def _get(self, url: str, params: dict | None, needs: str) -> dict | None:
@@ -157,6 +168,8 @@ class GraphBackend:
         Returns None for a 404 (the thing asked for does not exist).
         On a 429 (throttled) it waits as long as Graph asks, then tries once more.
         """
+        if not url.startswith("https://graph.microsoft.com/"):  # a next-page link comes from the answer, and our token goes with it
+            raise GraphError("Microsoft Graph sent a next-page link to another site. Refusing to follow it.")
         response = self._http.get(url, params=params, headers={"Authorization": f"Bearer {self._token()}"})
         if response.status_code == 429:
             self._sleep(retry_after_seconds(response))
@@ -246,16 +259,31 @@ class GraphBackend:
         return rows[: config.MAX_SCAN], complete
 
     def get_user(self, upn: str) -> dict | None:
-        """Fetch one user, then their groups and licenses. Three GETs."""
+        """Fetch one user, then everything they're in and their licenses. Three kinds of GET.
+
+        transitiveMemberOf includes groups inside groups, and admin roles held
+        through a group. Every page is read: a list that stopped early would
+        make an admin look like an ordinary user. No query options, because this
+        endpoint treats them as advanced queries.
+        """
         fields = "id,displayName,userPrincipalName,accountEnabled,jobTitle,department"
         user = self._get(f"{GRAPH}/users/{quote(upn, safe='')}", {"$select": fields}, "User.Read.All")
         if user is None:
             return None
-        member_of = self._get_rows(f"/users/{user['id']}/memberOf", {"$select": "displayName"}, "GroupMember.Read.All")
+        member_of, complete = self._get_all(f"/users/{user['id']}/transitiveMemberOf", None, "GroupMember.Read.All")
         licenses = self._get_rows(f"/users/{user['id']}/licenseDetails", {"$select": "skuPartNumber"}, "User.Read.All")
-        # memberOf also lists directory roles; keep only real groups.
+        # It lists groups, admin roles and administrative units together.
         groups = [item for item in member_of if item.get("@odata.type") == "#microsoft.graph.group"]
-        return {"user": user, "groups": groups, "licenses": licenses}
+        roles = [item for item in member_of if item.get("@odata.type") == "#microsoft.graph.directoryRole"]
+        return {"user": user, "groups": groups, "roles": roles, "licenses": licenses, "complete": complete}
+
+    def registration_of(self, user_id: str) -> dict | None:
+        """One person's line in the MFA registration report. None if they aren't in it.
+
+        Microsoft leaves blocked accounts out, and new ones until it catches up,
+        so None never means "no MFA".
+        """
+        return self._get(f"{GRAPH}/reports/authenticationMethods/userRegistrationDetails/{user_id}", None, "AuditLog.Read.All")
 
     def subscribed_skus(self) -> list[dict]:
         """Every license the tenant owns.
