@@ -43,15 +43,23 @@ class MockBackend:
         return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
 
     def get_user(self, upn: str) -> dict | None:
-        """Find one user by UPN. Mirrors three Graph calls: the user, memberOf, licenseDetails."""
+        """Find one user by UPN. Mirrors three Graph calls: the user, transitiveMemberOf, licenseDetails."""
         for user in self.users:
             if user["userPrincipalName"].lower() == upn.lower():
                 return {
                     "user": user,  # the full record, phone number and all
                     "groups": [{"displayName": name} for name in user["groups"]],
+                    "roles": [{"displayName": role["displayName"]} for role in self.roles
+                              if user["id"] in {member["id"] for member in role["members"]}],
                     "licenses": [{"skuPartNumber": sku} for sku in user["licenses"]],
+                    "complete": True,
                 }
         return None
+
+    def registration_of(self, user_id: str) -> dict | None:
+        """One person's line in the MFA report. Like Microsoft's, it has no blocked accounts in it."""
+        return next(({"id": user["id"], "isMfaRegistered": user["isMfaRegistered"]} for user in self.users
+                     if user["id"] == user_id and user["accountEnabled"]), None)
 
     def subscribed_skus(self) -> list[dict]:
         """Every license the tenant owns. Mirrors GET /subscribedSkus."""

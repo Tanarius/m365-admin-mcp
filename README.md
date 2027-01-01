@@ -25,13 +25,14 @@ Claude Desktop connected to the server, running against my test tenant (sped up,
 
 ## What it does
 
-Fourteen tools. All of them only read data.
+Fifteen tools. All of them only read data.
 
 ### Admin basics
 
 | Tool | Example question | Graph call | License needed |
 | --- | --- | --- | --- |
-| `get_user(upn)` | "Tell me about jane@contoso.com" | `GET /users/{upn}`, `/memberOf`, `/licenseDetails` | None |
+| `get_user(upn)` | "Tell me about jane@contoso.com" | `GET /users/{upn}`, `/transitiveMemberOf`, `/licenseDetails` | None |
+| `user_security_check(upn)` | "Is anyone forwarding Jane's mail? Is it safe to unblock her?" | `GET /users/{id}/mailFolders/inbox/messageRules`, `/organization`, `/reports/authenticationMethods/userRegistrationDetails/{id}` | Entra ID P1 for MFA status |
 | `license_summary()` | "How many E3 licenses are left?" | `GET /subscribedSkus` | None |
 | `list_users_without_mfa()` | "Who isn't set up for MFA?" | `GET /reports/authenticationMethods/userRegistrationDetails` | Entra ID P1 |
 | `find_inactive_users(days=90)` | "Who hasn't signed in for 90 days?" | `GET /users?$filter=signInActivity/lastSignInDateTime le {date}` | Entra ID P1 |
@@ -151,11 +152,11 @@ All twelve are Microsoft Graph application permissions. All are read-only. This 
 | Permission | Used by | Why |
 | --- | --- | --- |
 | `User.Read.All` | `get_user`, `find_inactive_users`, forwarding, licensed disabled users, MFA report check | Read user profiles and licenses |
-| `GroupMember.Read.All` | `get_user` | Read the groups a user belongs to |
-| `AuditLog.Read.All` | `list_users_without_mfa`, `find_inactive_users`, `list_privileged_users`, `recent_sign_ins` | Read MFA registration and sign-in activity |
-| `Organization.Read.All` | `license_summary`, forwarding, licensed disabled users | Read license SKUs and verified domains |
-| `MailboxSettings.Read` | `list_external_forwarding_rules`, `mailbox_status` | Read inbox rules, and whether a mailbox exists |
-| `RoleManagement.Read.Directory` | `list_privileged_users` | Read admin roles and their members |
+| `GroupMember.Read.All` | `get_user` | Read the groups a user belongs to, directly or through another group |
+| `AuditLog.Read.All` | `list_users_without_mfa`, `find_inactive_users`, `list_privileged_users`, `recent_sign_ins`, `user_security_check` | Read MFA registration and sign-in activity |
+| `Organization.Read.All` | `license_summary`, forwarding, licensed disabled users, `user_security_check` | Read license SKUs and verified domains |
+| `MailboxSettings.Read` | `list_external_forwarding_rules`, `mailbox_status`, `user_security_check` | Read inbox rules, and whether a mailbox exists |
+| `RoleManagement.Read.Directory` | `list_privileged_users`, `get_user` | Read admin roles and their members |
 | `Policy.Read.All` | `conditional_access_summary` | Read Conditional Access and security defaults |
 | `DelegatedPermissionGrant.Read.All` | `list_risky_app_consents` | Read which apps users and admins consented to |
 | `Application.Read.All` | `list_risky_app_consents` | Read each app's name, owner and publisher |
@@ -241,7 +242,7 @@ Use a test tenant you own, never a production or client tenant. Several tools ne
 uv run pytest
 ```
 
-There are 139 tests. They cover every tool in mock mode, the row cap, scan limit, field trimming, the audit log, the tool annotations, and the Graph backend against simulated Graph responses: tenant lock, the write-permission guard, 403, the P1 license error, 429 retry, paging, 404, a tenant where Intune isn't set up yet, and an MFA report that hasn't filled in yet. They need no Microsoft account. GitHub Actions runs them on every push.
+There are 150 tests. They cover every tool in mock mode, the row cap, scan limit, field trimming, the audit log, the tool annotations, and the Graph backend against simulated Graph responses: tenant lock, the write-permission guard, 403, the P1 license error, 429 retry, paging, 404, a tenant where Intune isn't set up yet, and an MFA report that hasn't filled in yet. They need no Microsoft account. GitHub Actions runs them on every push.
 
 ## Tested against a live tenant
 
@@ -300,7 +301,7 @@ Details in [NEXT.md](NEXT.md).
 
 | Path | What it is |
 | --- | --- |
-| `server.py` | The MCP server, the fourteen tools, and the health report checks |
+| `server.py` | The MCP server, the fifteen tools, and the health report checks |
 | `guardrails.py` | Field trimming, row cap, scan notes, audit log |
 | `mock_backend.py` | Fake tenant, read from `mock_users.json` |
 | `graph_backend.py` | Real tenant, through Microsoft Graph |

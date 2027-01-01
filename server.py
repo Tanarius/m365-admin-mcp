@@ -113,6 +113,20 @@ def _domain(address: str) -> str:
     return address.rsplit("@", 1)[-1].lower()
 
 
+def _outside_rules(rules: list[dict] | None, internal: set[str]) -> list[dict]:
+    """The rules that send mail outside. None means there's no mailbox, so there are no rules."""
+    found = []
+    for rule in rules or []:
+        actions = rule.get("actions") or {}
+        for action in FORWARD_ACTIONS:
+            recipients = [r["emailAddress"]["address"] for r in actions.get(action) or []]
+            external = [address for address in recipients if _domain(address) not in internal]
+            if external:
+                found.append({"ruleName": rule.get("displayName"), "isEnabled": rule.get("isEnabled", False),
+                              "action": action, "externalRecipients": external})
+    return found
+
+
 def _forwarding_findings(backend) -> tuple[list[dict], bool]:
     """Inbox rules that send mail to an address outside the tenant's verified domains.
 
@@ -124,25 +138,8 @@ def _forwarding_findings(backend) -> tuple[list[dict], bool]:
     users, complete = backend.enabled_users()
     rows = []
     for user in users:
-        rules = backend.inbox_rules(user["id"])
-        if rules is None:  # no mailbox: nothing to check
-            continue
-        for rule in rules:
-            actions = rule.get("actions") or {}
-            for action in FORWARD_ACTIONS:
-                recipients = [r["emailAddress"]["address"] for r in actions.get(action) or []]
-                external = [address for address in recipients if _domain(address) not in internal]
-                if external:
-                    rows.append(
-                        {
-                            "userPrincipalName": user["userPrincipalName"],
-                            "displayName": user["displayName"],
-                            "ruleName": rule.get("displayName"),
-                            "isEnabled": rule.get("isEnabled", False),
-                            "action": action,
-                            "externalRecipients": external,
-                        }
-                    )
+        found = _outside_rules(backend.inbox_rules(user["id"]), internal)
+        rows += [{"userPrincipalName": user["userPrincipalName"], "displayName": user["displayName"], **rule} for rule in found]
     rows.sort(key=lambda row: (not row["isEnabled"], row["userPrincipalName"]))
     return rows, complete
 
@@ -386,7 +383,8 @@ def _device_findings(backend, days: int) -> tuple[list[dict], bool]:
 
 
 # Codes that pause a sign-in rather than fail it, such as "now approve the MFA prompt".
-INTERRUPT_CODES = {50072, 50074, 50076, 50079, 50140}
+# 50058 is a silent attempt by an app before the person has signed in, which Microsoft says to expect.
+INTERRUPT_CODES = {50058, 50072, 50074, 50076, 50079, 50140}
 
 
 def _clean_upn(upn: str) -> str:
@@ -619,7 +617,10 @@ def get_user(upn: str) -> dict:
 
     Use this when asked about a specific person, for example
     "tell me about jane@contoso.com". Returns their name, whether the account
-    is enabled, job title, department, group names, and license SKUs.
+    is enabled, job title, department, group names, admin roles, and license
+    SKUs. Groups and roles include ones that come through another group.
+    membershipsComplete is false if there were too many to read them all.
+    An admin role shown as null is one this app can't read the name of.
     Read-only. Never returns phone numbers or addresses.
     """
     upn = _clean_upn(upn)
@@ -628,8 +629,50 @@ def get_user(upn: str) -> dict:
         return {"found": False, "message": f"No user found with UPN {upn}."}
     user = trim(record["user"], USER_FIELDS)
     user["groups"] = [group["displayName"] for group in record["groups"]]
+    user["adminRoles"] = [role.get("displayName") for role in record["roles"]]
+    user["membershipsComplete"] = record["complete"]
     user["licenses"] = [license["skuPartNumber"] for license in record["licenses"]]
     return {"found": True, "user": user}
+
+
+@mcp.tool(annotations=READ_ONLY)
+@audited
+def user_security_check(upn: str) -> dict:
+    """Check one person for the signs of a break-in: outside mail forwarding, and no MFA.
+
+    Use this before unblocking someone, or for questions like "is jane's mail
+    being forwarded?". It reads only this person's rules, so it works for
+    blocked accounts and is quick in a large tenant. The tenant-wide tools skip
+    blocked accounts.
+
+    Returns isMfaRegistered (true, false, or null when Microsoft's report doesn't
+    list them: it leaves out blocked and brand-new accounts) and
+    externalForwarding, one row per inbox rule that sends mail outside the
+    company. externalForwarding is null if the rules couldn't be read, which is
+    not the same as having none. couldNotCheck says what failed and why.
+
+    Limits: forwarding set on the mailbox itself by an admin isn't visible to
+    Graph. Needs MailboxSettings.Read, Organization.Read.All and
+    AuditLog.Read.All; the MFA part needs an Entra ID P1 license. Read-only.
+    """
+    backend = get_backend()
+    user = _require_user(backend, upn)
+    if user is None:
+        return {"found": False, "message": f"No user found with UPN {upn}."}
+    result = {"found": True, "userPrincipalName": user["userPrincipalName"], "accountEnabled": user["accountEnabled"],
+              "isMfaRegistered": None, "externalForwarding": None, "couldNotCheck": []}
+    try:
+        result["isMfaRegistered"] = (backend.registration_of(user["id"]) or {}).get("isMfaRegistered")
+    except GraphError as error:  # one part failing mustn't hide the other
+        result["couldNotCheck"].append({"check": "mfa", "reason": str(error)})
+    try:
+        internal = {domain["name"].lower() for domain in backend.verified_domains()}
+        result["externalForwarding"] = _outside_rules(backend.inbox_rules(user["id"]), internal)
+    except GraphError as error:
+        result["couldNotCheck"].append({"check": "forwarding", "reason": str(error)})
+    if result["isMfaRegistered"] is None:
+        add_note(result, "MFA status is unknown: Microsoft's report doesn't list this account. It leaves out blocked and brand-new accounts.")
+    return result
 
 
 @mcp.tool(annotations=READ_ONLY)

@@ -47,8 +47,26 @@ def test_get_user_returns_profile_groups_and_licenses():
         "jobTitle": "Help Desk Technician",
         "department": "IT",
         "groups": ["Help Desk", "All Staff"],
+        "adminRoles": ["Exchange Administrator"],
+        "membershipsComplete": True,
         "licenses": ["SPE_E3", "FLOW_FREE"],
     }
+
+
+def test_security_check_reads_a_blocked_account_the_tenant_scan_skips():
+    frank = "frank.osei@contoso.com"
+    assert frank not in {row["userPrincipalName"] for row in server.list_external_forwarding_rules()["results"]}
+    found = server.user_security_check(upn=frank)
+    assert found["accountEnabled"] is False and found["externalForwarding"] and found["isMfaRegistered"] is None
+
+
+def test_security_check_on_an_ordinary_person():
+    found = server.user_security_check(upn="ava.nguyen@contoso.com")
+    assert found["externalForwarding"] == [] and found["isMfaRegistered"] is True and "note" not in found
+
+
+def test_security_check_says_not_found_and_never_nothing_wrong():
+    assert server.user_security_check(upn="nobody@contoso.com")["found"] is False
 
 
 def test_get_user_is_case_insensitive():
@@ -761,7 +779,7 @@ def test_every_tool_is_annotated_read_only():
                           "list_external_forwarding_rules", "list_privileged_users",
                           "find_licensed_disabled_users", "conditional_access_summary",
                           "list_risky_app_consents", "tenant_health_report", "find_device_risks",
-                          "recent_sign_ins", "mailbox_status", "service_health"}
+                          "recent_sign_ins", "mailbox_status", "service_health", "user_security_check"}
     for name, tool in tools.items():
         assert tool.annotations is not None, name
         assert tool.annotations.read_only_hint is True, name
