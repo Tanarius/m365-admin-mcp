@@ -182,6 +182,11 @@ def test_rules_that_could_not_be_read_are_not_no_rules():
     assert [part["check"] for part in found["couldNotCheck"]] == ["forwarding"]
 
 
+def test_mfa_is_read_however_microsoft_wraps_it():
+    one_person(registration={"value": {"id": "abc", "isMfaRegistered": False}})
+    assert server.user_security_check(upn="ben@contoso.com")["isMfaRegistered"] is False
+
+
 def test_no_mailbox_means_no_rules():
     one_person(registration={"id": "abc", "isMfaRegistered": True}, rules_status=404)
     found = server.user_security_check(upn="ben@contoso.com")

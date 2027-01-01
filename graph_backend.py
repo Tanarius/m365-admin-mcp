@@ -283,7 +283,9 @@ class GraphBackend:
         Microsoft leaves blocked accounts out, and new ones until it catches up,
         so None never means "no MFA".
         """
-        return self._get(f"{GRAPH}/reports/authenticationMethods/userRegistrationDetails/{user_id}", None, "AuditLog.Read.All")
+        answer = self._get(f"{GRAPH}/reports/authenticationMethods/userRegistrationDetails/{user_id}", None, "AuditLog.Read.All")
+        # Microsoft's example wraps the answer in "value", which single items don't usually have. Take either.
+        return answer["value"] if answer and isinstance(answer.get("value"), dict) else answer
 
     def subscribed_skus(self) -> list[dict]:
         """Every license the tenant owns.
